@@ -1,0 +1,8 @@
+[package]
+name = "d5_accessibility_payload"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "d5_accessibility_payload"
+crate-type = ["cdylib"]

@@ -1,0 +1,14 @@
+target/
+bin/
+obj/
+dist/
+*.dll
+*.exe
+*.pdb
+*.zip
+*.log
+*.user
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini

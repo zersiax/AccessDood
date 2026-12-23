@@ -1,0 +1,348 @@
+# AccessDood
+
+AccessDood makes Disgaea 5 Complete, the PC version from Steam, playable with a screen reader. It reads menus, dialogue, shops and battles aloud and in braille. It also helps you find your way around, and tells you what an attack will hit before you commit to it.
+
+This page is the full manual. You don't need to know the game to follow it. A copy is installed as `README.md` in the `AccessDood` folder inside the game folder.
+
+This is an early release. Most of the game is covered, but not every screen. See [What is not covered yet](#what-is-not-covered-yet).
+
+## Contents
+
+- [What you need](#what-you-need)
+- [Installing](#installing)
+- [Your first start](#your-first-start)
+- [What kind of game is this?](#what-kind-of-game-is-this)
+- [The game's own keys](#the-games-own-keys)
+- [AccessDood's keys](#accessdoods-keys)
+- [Menus and dialogue](#menus-and-dialogue)
+- [Getting around the hub](#getting-around-the-hub)
+- [Shops and services in the hub](#shops-and-services-in-the-hub)
+- [Battles](#battles)
+- [The Attack Footprint Explorer](#the-attack-footprint-explorer)
+- [Reading a character's Status screen](#reading-a-characters-status-screen)
+- [The Strategy Assembly](#the-strategy-assembly)
+- [What is not covered yet](#what-is-not-covered-yet)
+- [When something goes wrong](#when-something-goes-wrong)
+- [Updating and uninstalling](#updating-and-uninstalling)
+- [Linux and Steam Deck](#linux-and-steam-deck)
+- [Building it yourself](#building-it-yourself)
+
+## What you need
+
+- Disgaea 5 Complete from Steam, on Windows 10 or 11, 64-bit. Linux is experimental and has [its own section](#linux-and-steam-deck).
+- A screen reader. The mod is developed and tested with NVDA. JAWS and other screen readers are supported through the Prism speech library, but have had less testing. If no screen reader is running, a Windows voice is used.
+- A keyboard. You can play the game itself with a controller, but the mod's own commands are on the keyboard.
+
+AccessDood reads the game's text in the language you play in. The phrases it adds itself, such as "Reachable" or "Treasure chest", are in English.
+
+## Installing
+
+Close the game first, whichever way you choose.
+
+### With the installer
+
+1. Download `AccessDood-Installer.exe` from the [latest release](https://github.com/zersiax/AccessDood/releases/latest).
+2. Run it. Windows may say it doesn't recognise the program, because the installer isn't signed. If so, choose "More info", then "Run anyway".
+3. The installer looks for the game in your Steam libraries and reads out what it found. Press Enter to install. If it didn't find the game, type the game folder or use the Browse button. The right folder contains `disgaea5.exe`.
+4. Wait for the message that AccessDood is installed.
+
+### With the Accessibility Mod Manager
+
+If you use the [Accessibility Mod Manager](https://github.com/RealAmethyst/AccessibilityModManager), add the Zersiax source, then install AccessDood under Disgaea 5 Complete.
+
+### By hand
+
+1. Download `AccessDood-v` followed by the version number and `.zip` from the [latest release](https://github.com/zersiax/AccessDood/releases/latest). The files with `amm` in their name are for the mod manager.
+2. In Steam, open the game's Properties, then Installed Files, then Browse. This opens the game folder.
+3. If that folder already has a file called `dinput8.dll`, it belongs to another mod. The two can't be used together.
+4. Extract everything from the ZIP into the game folder, so that `dinput8.dll` sits next to `disgaea5.exe`.
+
+## Your first start
+
+1. Start your screen reader.
+2. Start the game from Steam as usual.
+3. After a few seconds you should hear "AccessDood" with its version number and "is ready".
+
+If you hear that AccessDood is off because it does not support this version of Disgaea 5, the game was updated and the mod needs an update too. The game still works, without speech.
+
+On the title screen, use W and S to move through the menu and K to choose. New Game starts the story.
+
+## What kind of game is this?
+
+Disgaea 5 is a turn-based strategy role-playing game with a lot of comedy. You lead Killia and a growing army of demons from world to world. These worlds are called Netherworlds.
+
+You will spend your time in three kinds of place:
+
+- **Story scenes.** Characters talk. Press K for the next line.
+- **The hub, called the Pocket Netherworld.** This is your home base. You walk around it, talk to shopkeepers, buy equipment, heal your team and recruit new characters. You leave for battle by talking to the Dimension Guide.
+- **Battles.** These take place on a map made of square tiles, a little like chess. Your side moves and attacks, then the enemy does. There is no time limit, so you can take as long as you like.
+
+Some words you will hear often:
+
+- **HP** is health. A character who runs out of HP is out of the battle.
+- **SP** is what special skills cost to use.
+- **HL** is money.
+- **Mana** is earned by each character separately. It buys new skills and is used to propose changes in the Strategy Assembly.
+- **Base Panel** is the tile your characters come out of at the start of a battle.
+- **Geo Panels** are coloured tiles with special effects, good or bad, for whoever stands on them.
+- **Evilities** are passive abilities.
+- **Overload** is a powerful ability that some characters can use when they are in Revenge mode. The Revenge Gauge fills when allies get hurt.
+
+It is normal in this series to replay earlier maps to grow stronger. Characters can reach level 9999, so don't worry about doing it "right".
+
+## The game's own keys
+
+These are the game's standard keyboard controls. You can change them in the game's settings. If you do, use your own keys wherever this manual names one of these.
+
+**Everywhere**
+
+- W, A, S and D: move, or move through a menu.
+- K or Enter: confirm, talk, or next line of dialogue.
+- L or Escape: cancel or go back.
+
+**In the hub**
+
+- Space: jump.
+- I: open the main menu, with your characters, items, saving and settings.
+- Q and E: turn the camera.
+
+**In story scenes**
+
+- P: skip the whole scene.
+- Left Control: hold to run through messages quickly.
+
+**In battle**
+
+- W, A, S and D: move the cursor one tile.
+- K: select a character, tile or command.
+- L: go back a step. This also undoes a move.
+- I: open the battle menu, which has Execute and End Turn.
+- Z: jump to the next of your own characters.
+- X: jump to the next enemy.
+- J: hold it on one of your characters and press a direction to turn that character.
+- F: show or hide the Geo Panel display.
+
+## AccessDood's keys
+
+- F1, F2 and F3: read parts of the detailed [Status screen](#reading-a-characters-status-screen).
+- F4: how much HL you have.
+- F5: how much Mana the current character has.
+- F6: turn reading of voiced dialogue off or on.
+- F10: in battle, switch between short and detailed tile descriptions.
+- F11: next place or person in the hub, or next unit in battle. Shift+F11 goes back.
+- F12: more about whatever is selected. In the hub, go straight to what you chose with F11.
+- G: in the hub, start or stop guided walking to what you chose with F11.
+- H: in the hub, list what is near you. Shift+H turns walking narration off or on.
+- I: in the Strategy Assembly room, open the voting menu. This is a game key.
+- T: read all the text on the screen.
+- Shift+T: repeat the last thing AccessDood said.
+
+What you switch with F6, F10 and Shift+H goes back to normal each time you start the game.
+
+## Menus and dialogue
+
+You don't need to press anything to have menus read. Move through a menu and each item is read, with its price, level, amount or description where it has one.
+
+- Press **F12** for more about the current item. For a weapon, that means its full details.
+- Yes or No questions are read together with the answer you are on.
+- Dialogue is read as it appears, including tutorials and shopkeepers' greetings.
+
+Many story scenes have voice acting. If you'd rather listen to the actors, press **F6**. The mod then stays quiet when a line has a voice, and still reads every line that doesn't. Press F6 again to have everything read.
+
+If a screen is silent or only partly read, press **T**. It reads all the text on the screen from top to bottom. It can't read words that are part of a picture.
+
+## Getting around the hub
+
+The hub is an open area with characters and shops around it. There are four ways to deal with it. Use whichever you like.
+
+### Go straight there
+
+1. Press **F11** to move through the people, shops and treasure chests in the hub. Shift+F11 goes back.
+2. When you hear the one you want, press **F12**. The shop or conversation opens at once, without walking.
+
+This is the quickest way, and a good one to start with. Treasure chests can't be opened like this. You have to walk to those.
+
+### Be guided there
+
+1. Choose a destination with **F11**.
+2. Press **G**. You hear which keys to hold and for how many steps, for example "W, 8 steps". A step is one tile.
+3. Hold the keys you are told. Some directions need two keys at once, such as "A and S together".
+4. The next turn is called slightly before you reach it, so you have time to react.
+5. When you hear "Jump", keep holding the direction keys and press Space.
+6. When you hear "Stop" with the name of your destination and "Press K", let go and press K.
+
+If you stop along the way, you are told once what to do from there. If you walk a little too far, you hear "Not quite there" and which key to tap. Press G again to end the guidance.
+
+Turning the camera with Q or E changes which way the keys take you. The mod notices this once you have walked a little.
+
+### Explore on your own
+
+As you walk, you hear:
+
+- the names of characters and shops you pass;
+- "press K" when you are close enough to talk;
+- "Wall" when something stops you;
+- "Ledge" when a jump would get you up.
+
+Press **H** to hear the five nearest characters, shops or chests, with the keys that lead towards each one and roughly how many steps away it is. That is a straight line, so there may be something in between.
+
+Press **Shift+H** to turn this narration off or on.
+
+### Treasure chests
+
+Chests you haven't opened yet are at the end of the F11 list, and also show up when you press H. Choose one with Shift+F11, press G to be guided there, then press K.
+
+Some chests stand right beside a shopkeeper. Choosing the chest with F11 first makes sure K opens the chest instead of starting a conversation.
+
+### News
+
+The hub shows scrolling news headlines. They are read when you stand still and nothing else is being said. Shift+H turns them off together with the walking narration.
+
+## Shops and services in the hub
+
+More of these open up as the story goes on. The most useful early ones are:
+
+- **Dimension Guide:** takes you to battles. Choose a Netherworld, then a stage.
+- **Weapon and armor shops:** buying and selling. You hear prices, and F12 gives an item's full details.
+- **Hospital:** heals your team for HL. Visit it after every battle. It also gives prizes for how much you have been healed.
+- **Quest shop:** gives you tasks with rewards. Each quest is read with what it asks for and what you get.
+- **Recruiter:** creates new characters. Each step is read: class, name, talent, stats, colours and the summary. F12 gives the full details of a class.
+- **Skill Shop:** spends a character's Mana on new or stronger skills. F5 tells you how much Mana the character has.
+- **Item World:** lets you go inside an item and fight there to make it stronger.
+- **Strategy Assembly:** where you propose changes and vote on them. It has [its own section](#the-strategy-assembly).
+
+The Cheat Shop, Innocent Shop, Squad Shop, Trophy Shop, Special Content Shop, Innocent Warehouse and Farm, and Netherworld Edit purchases are also read.
+
+To change what a character wears, press I for the main menu, then go to Characters. Saving is in the main menu too.
+
+## Battles
+
+### The basics
+
+A battle goes like this:
+
+1. Select the Base Panel and send out characters. You can have up to ten on the map.
+2. Select a character, choose Move and pick a tile.
+3. Select the character again and choose Attack, a special skill or an item, then pick a target.
+4. Do the same for your other characters.
+5. Press I and choose **Execute** to carry out the attacks you have lined up, or **End Turn** to do that and hand over to the enemy.
+6. Repeat until every enemy is gone.
+
+Attacks don't happen until you choose Execute or End Turn.
+
+### Finding your way on the map
+
+Every tile has two numbers. A and D change the first, and W and S change the second. As you move the cursor you hear the tile's numbers and what is on it.
+
+- **Z** and **X** jump to your own characters and to enemies.
+- **F11** and Shift+F11 go through all units without moving the cursor. **F12** then gives that unit's details.
+- **F10** switches between short and detailed descriptions. The detailed ones add height and full information about whoever is on the tile.
+
+### Moving
+
+After choosing Move, each tile tells you whether you can go there: "Reachable", with the cost or how much movement you have left, or "Out of movement range". Tiles where you can't stop are named as well.
+
+### Attacking
+
+When you choose a target you hear who it is, their HP, the chance to hit, and how much damage to expect. For healing skills you hear how much is healed.
+
+Many special skills hit several tiles at once. You hear the shape of the area, how many tiles it covers and who is in it. To check the area tile by tile, use the [Attack Footprint Explorer](#the-attack-footprint-explorer).
+
+### Lifting and throwing
+
+Your characters can pick up others and throw them. It is an important trick for crossing gaps and covering distance. You hear whether a landing tile is in range, blocked or too high.
+
+### What happens on the map
+
+You also hear:
+
+- damage, healing and defeats;
+- where enemies move to;
+- how full the Bonus Gauge is, and your rewards at the end. Beating enemies in style fills this gauge, and the more it fills, the more prizes you get;
+- Geo Panel effects on the tiles you visit.
+
+## The Attack Footprint Explorer
+
+Special skills can have odd shapes, such as a ring, a fork or a line with gaps. The explorer lets you feel out the shape with a cursor of its own. The real target doesn't move.
+
+1. Choose a special skill or Overload. The game asks where to use it.
+2. Press **F12**. You hear how many tiles are affected, and the game's controls are paused.
+3. Move with W, A, S and D, the arrow keys, or a controller's D-pad. Each tile tells you whether it is affected, who stands there, and whether the game counts them as a target.
+4. Press K, or A on a controller, to go back to the middle.
+5. Press L, Escape or F12, or B on a controller, to close the explorer. Let go of all keys, and the game takes over again.
+
+You can explore one tile beyond the area on each side, which makes the edges easy to find.
+
+## Reading a character's Status screen
+
+The Status screen has everything about a character. Its pages are read as you move through them. On the first page:
+
+- **F1** reads the stats.
+- **F2** reads resistances and aptitudes. Aptitudes show how much a character gets out of the stats on equipment.
+- **F3** reads weapon mastery.
+
+## The Strategy Assembly
+
+Here you propose a bill, such as better goods in the shops or stronger enemies, and a room full of senators votes on it. Every senator has an opinion. You can change it with gifts.
+
+1. Talk to the Assembly's shopkeeper in the hub and pick a character. The bill costs that character's Mana.
+2. Choose a bill. You hear its name, cost and description. F12 repeats it.
+3. In the Assembly room, press **F11** to go through the senators. You hear each one's name and class, how likely they are to vote yes, and what they would like to be given.
+4. Press **F12** to offer the chosen senator an item. Let go of the movement keys first. Each item in your list tells you how that senator would react.
+5. Press **I** for the menu with Begin the Vote and Exit the Assembly.
+
+If the vote fails, you may be able to give up, pay, or persuade the senators by force. That last one is a battle. On the payment screen you hear the amount you are offering, your HL and the chance of approval as you change it.
+
+## What is not covered yet
+
+- Some screens are silent or only partly read, among them the Data Shop's record pages, Nether Research details and Interrogation results. Press T there.
+- Placing objects in the Netherworld Editor isn't supported.
+- Objects in the hub that the mod doesn't recognise aren't named.
+- Movies and pictures aren't described.
+- The mod doesn't remember its settings between starts.
+
+AccessDood tells you what is on the screen. What you do with that is up to you.
+
+## When something goes wrong
+
+**There is no speech at all.** Check that your screen reader was running, and that `dinput8.dll`, `d5_accessibility_payload.dll` and `prism.dll` are in the same folder as `disgaea5.exe`. Running the installer again and choosing "Reinstall all files" repairs a broken installation. Some antivirus programs remove such files, so look in its quarantine too.
+
+**You restarted your screen reader while playing.** Speech comes back by itself within about ten seconds of play.
+
+**You hear that some of the game's text files could not be read.** In Steam, open the game's Properties, then Installed Files, and choose "Verify integrity of game files".
+
+**Something is read wrongly or not at all.** Please [report it](https://github.com/zersiax/AccessDood/issues). Say which screen you were on, what you pressed, what you heard and what you expected. Attach `d5_accessibility_payload.log` from the game folder. The log is replaced at each start, so if you have started the game again since, attach `d5_accessibility_payload.previous.log`. Logs contain text from the game and technical details, and stay on your computer unless you send them.
+
+## Updating and uninstalling
+
+**To update,** close the game and run the new installer, or update in the mod manager. By hand, extract the new ZIP over the old files.
+
+**To uninstall,** run the installer and choose Uninstall, or use the mod manager if you installed with it. By hand, delete these from the game folder:
+
+- `dinput8.dll`
+- `d5_accessibility_payload.dll`
+- `prism.dll`
+- the `AccessDood` folder
+- any files whose names start with `d5_accessibility`
+
+Your saves are never touched.
+
+## Linux and Steam Deck
+
+Linux support is experimental. The mod's files have been tested with Proton's version of Wine and a stand-in for Orca, but not yet with the real game or the real Orca. Please report how it goes.
+
+You need Orca 49 or newer. Install AccessDood with the Linux version of the [Accessibility Mod Manager](https://github.com/RealAmethyst/AccessibilityModManager). It sets up what Steam needs to load the mod. Then start Orca, and start the game from Steam.
+
+The mod's commands need a keyboard. On a Steam Deck, connect one, or assign the keys in Steam Input.
+
+## Building it yourself
+
+You need Rust with the 64-bit Windows MSVC toolchain. `cargo build --release` builds the two mod files, and `cargo test` runs the tests. Some tests read an installed copy of the game. If yours isn't in Steam's usual folder, set `DISGAEA5_DIR` to the game folder.
+
+`scripts/Package-Release.ps1` makes the release downloads. It also needs PowerShell 7, the .NET SDK and the [Prism 1.0.0-rc1](https://github.com/ethindp/prism/releases/tag/v1.0.0-rc1) release for Linux x64, which includes `prism.dll`.
+
+## Credits and licence
+
+AccessDood is released under the [MIT License](LICENSE). Speech and braille use [Prism](https://github.com/ethindp/prism) by Ethin Probst. See [the third-party notices](THIRD_PARTY_NOTICES.md).
+
+This is an unofficial fan project. It is not affiliated with or endorsed by Nippon Ichi Software or NIS America, and contains no game files.
