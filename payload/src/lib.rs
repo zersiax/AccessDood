@@ -20,9 +20,12 @@ mod battle_attack_map;
 mod battle_bonus;
 mod battle_commands;
 mod battle_cursor;
+mod battle_events;
 mod battle_footprint;
 mod battle_forecast;
 mod battle_map;
+mod battle_target_cycle;
+mod battle_tower;
 mod battle_units;
 mod chara_world;
 mod confirm_prompt;
@@ -56,9 +59,12 @@ use battle_attack_map::*;
 use battle_bonus::*;
 use battle_commands::*;
 use battle_cursor::*;
+use battle_events::*;
 use battle_footprint::*;
 use battle_forecast::*;
 use battle_map::*;
+use battle_target_cycle::*;
+use battle_tower::*;
 use battle_units::*;
 use chara_world::*;
 use confirm_prompt::*;
@@ -976,6 +982,7 @@ struct BattleUnitProbe {
     current_sp: i64,
     max_sp: i64,
     revenge_gauge: i16,
+    conditions: u8,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -1180,6 +1187,7 @@ enum ContextDetailProvider {
     CheatShop,
     SquadShop,
     EquipmentItem,
+    ItemsScreen,
     BattleItem,
     BattleBonusList,
 }
@@ -1424,60 +1432,12 @@ impl BattleUnitCycleKind {
         }
     }
 
-    fn label(self) -> &'static str {
-        match self {
-            Self::Ally => "ally",
-            Self::Enemy => "enemy",
-        }
-    }
-
     fn faction(self) -> u8 {
         match self {
             Self::Ally => 0,
             Self::Enemy => 1,
         }
     }
-
-    fn includes_base_panel(self) -> bool {
-        self == Self::Ally
-    }
-
-    fn opposite(self) -> Self {
-        match self {
-            Self::Ally => Self::Enemy,
-            Self::Enemy => Self::Ally,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BattleUnitCycleSelection {
-    Unit(usize),
-    BasePanel,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct BattleUnitCycleCandidate {
-    selection: BattleUnitCycleSelection,
-    cursor_x: i32,
-    cursor_y: i32,
-    cursor_world_x_bits: u32,
-    cursor_world_y_bits: u32,
-    first_observed_frame: u64,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct BattleUnitCycleSpeechRequest {
-    manager: usize,
-    origin_x: i32,
-    origin_y: i32,
-    origin_active_unit: i32,
-    origin_previous_unit: i32,
-    requested_frame: u64,
-    latest_requested_frame: u64,
-    expires_frame: u64,
-    press_count: u16,
-    candidate: Option<BattleUnitCycleCandidate>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1499,6 +1459,8 @@ struct BattleResultUnitState {
     max_hp: i64,
     current_sp: i64,
     max_sp: i64,
+    level: i16,
+    conditions: u8,
     tile_x: i32,
     tile_y: i32,
 }
@@ -1518,6 +1480,10 @@ struct PendingBattleHpSpeech {
     start_max_sp: i64,
     current_sp: i64,
     max_sp: i64,
+    start_level: i16,
+    level: i16,
+    start_conditions: u8,
+    conditions: u8,
     last_change_frame: u64,
 }
 
@@ -2288,6 +2254,16 @@ unsafe extern "system" fn runtime_thread(_param: *mut c_void) -> Dword {
                         err
                     )),
                 }
+                match install_battle_target_cycle_hooks() {
+                    Ok(()) => log_line("Battle unit cycle hooks installed"),
+                    Err(err) => {
+                        log_line(&format!("Battle unit cycle hook install failed: {}", err))
+                    }
+                }
+                match install_battle_apply_result_hook() {
+                    Ok(()) => log_line("Battle result hook installed"),
+                    Err(err) => log_line(&format!("Battle result hook install failed: {}", err)),
+                }
                 log_line("Title build hook disabled; previous diagnostic run crashed before title menu construction");
                 return 0;
             }
@@ -2650,15 +2626,14 @@ unsafe extern "system" fn hooked_present(
     flags: u32,
 ) -> Hresult {
     let frame = PRESENT_FRAMES.fetch_add(1, Ordering::SeqCst) + 1;
-    let f4_pressed = (GetAsyncKeyState(VK_F4) & 1) != 0;
-    let f5_pressed = (GetAsyncKeyState(VK_F5) & 1) != 0;
+    let f4_pressed = function_key_pressed(VK_F4);
+    let f5_pressed = function_key_pressed(VK_F5);
     let subtitle_toggle_message = subtitle_speech_state()
         .lock()
         .ok()
         .and_then(|mut state| state.poll_toggle(GetAsyncKeyState(VK_F6) as u16));
-    let f12_state = GetAsyncKeyState(VK_F12) as u16;
-    let f12_pressed = (f12_state & 0x0001) != 0;
-    let f12_down = (f12_state & 0x8000) != 0;
+    let f12_pressed = function_key_pressed(VK_F12);
+    let f12_down = (GetAsyncKeyState(VK_F12) as u16 & 0x8000) != 0;
     if f5_pressed {
         arm_menu_control_interaction(frame, false);
     }
@@ -2696,8 +2671,7 @@ unsafe extern "system" fn hooked_present(
     poll_strategy_assembly_room_navigation(frame);
     poll_strategy_assembly_room_action_speech(frame);
     poll_strategy_assembly_owner(frame);
-    poll_battle_unit_cycle_speech(frame, BattleUnitCycleKind::Ally);
-    poll_battle_unit_cycle_speech(frame, BattleUnitCycleKind::Enemy);
+    poll_battle_target_cycle(frame);
     poll_battle_cursor_speech(frame);
     poll_battle_facing_speech(frame);
     poll_battle_deploy_speech(frame);
@@ -2724,6 +2698,7 @@ unsafe extern "system" fn hooked_present(
     poll_item_command_speech(frame);
     poll_status_page_speech(frame);
     poll_status_page_detail_hotkeys(frame);
+    poll_battle_result_hotkey(frame);
     poll_evility_management_speech(frame);
     poll_equipment_speech(frame);
     drain_dialogue_speech();
@@ -2740,19 +2715,19 @@ unsafe extern "system" fn hooked_present(
     }
 
     if verbose_logging() {
-        if (GetAsyncKeyState(VK_F7) & 1) != 0 {
+        if function_key_pressed(VK_F7) {
             start_dialogue_scan_thread();
         }
-        if (GetAsyncKeyState(VK_F8) & 1) != 0 {
+        if function_key_pressed(VK_F8) {
             start_memory_scan_thread();
         }
-        if (GetAsyncKeyState(VK_F9) & 1) != 0 {
+        if function_key_pressed(VK_F9) {
             start_string_trace(frame);
         }
     }
 
-    let f10_pressed = (GetAsyncKeyState(VK_F10) & 1) != 0;
-    let f11_pressed = (GetAsyncKeyState(VK_F11) & 1) != 0;
+    let f10_pressed = function_key_pressed(VK_F10);
+    let f11_pressed = function_key_pressed(VK_F11);
     let footprint_modal = battle_footprint_explorer_suppresses_game_input();
     if f12_pressed && !footprint_modal && STRATEGY_ASSEMBLY_UI_ROOT.load(Ordering::SeqCst) == 0 {
         let _ = recover_strategy_assembly_fallback_owner_for_query(frame);
@@ -2890,6 +2865,11 @@ unsafe extern "system" fn hooked_present(
                 BattleFootprintExplorerOpenOutcome::NotApplicable => {
                     if let Some(snapshot) = battle_snapshot.as_ref() {
                         announce_selected_battle_unit(frame, snapshot);
+                    } else if module_base()
+                        .ok()
+                        .is_some_and(|module| items_screen_context_detail(module, frame).is_some())
+                    {
+                        announce_context_detail(frame);
                     } else if let Some(owner) = live_hub_query_ui_owner(frame) {
                         let message = owner.blocked_message();
                         let spoken = speak(message, true);

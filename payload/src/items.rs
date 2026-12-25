@@ -40,6 +40,8 @@ pub(crate) const EQUIPMENT_SLOT_STATE: i32 = 0;
 
 pub(crate) const EQUIPMENT_ITEM_LIST_STATE: i32 = 1;
 
+const MAIN_MENU_ITEMS_STATE: i32 = 2;
+
 pub(crate) const EQUIPMENT_SELECTED_SLOT_OFFSET: usize = 0xA0;
 
 pub(crate) const EQUIPMENT_ITEM_LIST_CONTROL_OFFSET: usize = 0xA8;
@@ -95,6 +97,26 @@ pub(crate) unsafe fn equipment_item_context_detail(
     Some(ContextDetailAnnouncement {
         provider: ContextDetailProvider::EquipmentItem,
         message: item_context_detail_message(&title, &detail),
+    })
+}
+
+/// The focused item in the main menu's Items screen.
+pub(crate) unsafe fn items_screen_context_detail(
+    module: usize,
+    frame: u64,
+) -> Option<ContextDetailAnnouncement> {
+    if live_hub_query_ui_owner(frame) != Some(HubQueryUiOwner::MainMenu)
+        || MAIN_MENU_STATE_DISPATCH_STATE.load(Ordering::SeqCst) != MAIN_MENU_ITEMS_STATE
+    {
+        return None;
+    }
+    let control = menu_detail_last_announced().lock().ok()?.as_ref()?.control;
+    let selection = shop_list_selection(module, control)?;
+    let (label, _) = item_instance_menu_label(module, selection.item_record, false)?;
+    let detail = item_context_detail(module, selection.item_record, selection.item_master)?;
+    Some(ContextDetailAnnouncement {
+        provider: ContextDetailProvider::ItemsScreen,
+        message: item_context_detail_message(&label, &detail),
     })
 }
 

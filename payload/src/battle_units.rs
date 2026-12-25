@@ -45,6 +45,8 @@ pub(crate) struct BattleResultUnitSample {
     pub(crate) max_hp: i64,
     pub(crate) current_sp: i64,
     pub(crate) max_sp: i64,
+    pub(crate) level: i16,
+    pub(crate) conditions: u8,
     pub(crate) tile_x: i32,
     pub(crate) tile_y: i32,
 }
@@ -91,7 +93,7 @@ pub(crate) fn format_battle_deploy_unit_description(
     current_sp: i64,
     max_sp: i64,
 ) -> String {
-    let mut message = format!("Ally {}, {} of {}.", name, ordinal, total);
+    let mut message = format!("Ally {}.", name);
     if unavailable {
         message.push_str(" Unavailable.");
     }
@@ -107,6 +109,7 @@ pub(crate) fn format_battle_deploy_unit_description(
     if current_sp >= 0 && max_sp >= 0 {
         message.push_str(&format!(" SP {} of {}.", current_sp, max_sp));
     }
+    message.push_str(&format!(" {} of {}.", ordinal, total));
     message
 }
 
@@ -257,6 +260,8 @@ pub(crate) fn battle_result_unit_state(sample: &BattleResultUnitSample) -> Battl
         max_hp: sample.max_hp,
         current_sp: sample.current_sp,
         max_sp: sample.max_sp,
+        level: sample.level,
+        conditions: sample.conditions,
         tile_x: sample.tile_x,
         tile_y: sample.tile_y,
     }
@@ -298,6 +303,8 @@ pub(crate) fn update_battle_result_speech_state(
                     || previous.max_hp != sample.max_hp
                     || previous.current_sp != sample.current_sp
                     || previous.max_sp != sample.max_sp
+                    || previous.level != sample.level
+                    || previous.conditions != sample.conditions
                 {
                     let replace = state.pending.get(&sample.slot).map_or(true, |pending| {
                         pending.character != sample.character
@@ -320,6 +327,10 @@ pub(crate) fn update_battle_result_speech_state(
                                 start_max_sp: previous.max_sp,
                                 current_sp: sample.current_sp,
                                 max_sp: sample.max_sp,
+                                start_level: previous.level,
+                                level: sample.level,
+                                start_conditions: previous.conditions,
+                                conditions: sample.conditions,
                                 last_change_frame: frame,
                             },
                         );
@@ -330,6 +341,8 @@ pub(crate) fn update_battle_result_speech_state(
                         pending.max_hp = sample.max_hp;
                         pending.current_sp = sample.current_sp;
                         pending.max_sp = sample.max_sp;
+                        pending.level = sample.level;
+                        pending.conditions = sample.conditions;
                         pending.last_change_frame = frame;
                     }
                     if state.pending.get(&sample.slot).is_some_and(|pending| {
@@ -337,6 +350,8 @@ pub(crate) fn update_battle_result_speech_state(
                             && pending.start_max_hp == pending.max_hp
                             && pending.start_sp == pending.current_sp
                             && pending.start_max_sp == pending.max_sp
+                            && pending.start_level == pending.level
+                            && pending.start_conditions == pending.conditions
                     }) {
                         state.pending.remove(&sample.slot);
                     }
@@ -484,94 +499,6 @@ pub(crate) fn format_battle_enemy_movement(event: &PendingBattleEnemyMovementSpe
     )
 }
 
-pub(crate) fn format_battle_hp_change(event: &PendingBattleHpSpeech) -> Option<String> {
-    let start_hp = event.start_hp.max(0);
-    let current_hp = event.current_hp.max(0);
-    let max_hp = event.max_hp.max(0);
-    let subject = format!("{} {}", battle_faction_label(event.faction), event.name);
-    if event.start_max_hp > 0 && event.max_hp > 0 && event.start_max_hp != event.max_hp {
-        return Some(format!(
-            "{}'s HP changed from {} of {} to {} of {}.",
-            subject, start_hp, event.start_max_hp, current_hp, max_hp
-        ));
-    }
-    if current_hp < start_hp {
-        let damage = start_hp - current_hp;
-        if current_hp == 0 {
-            let outcome = if event.faction == 2 {
-                "was destroyed"
-            } else {
-                "was defeated"
-            };
-            return Some(format!(
-                "{} took {} damage and {}.",
-                subject, damage, outcome
-            ));
-        }
-        return Some(format!(
-            "{} took {} damage. HP {} of {}.",
-            subject, damage, current_hp, max_hp
-        ));
-    }
-    if current_hp > start_hp {
-        let recovered = current_hp - start_hp;
-        if start_hp == 0 {
-            return Some(format!(
-                "{} revived with {} HP. HP {} of {}.",
-                subject, recovered, current_hp, max_hp
-            ));
-        }
-        return Some(format!(
-            "{} recovered {} HP. HP {} of {}.",
-            subject, recovered, current_hp, max_hp
-        ));
-    }
-    None
-}
-
-pub(crate) fn format_battle_sp_change(event: &PendingBattleHpSpeech) -> Option<String> {
-    if event.start_sp < 0 || event.current_sp < 0 || event.max_sp <= 0 {
-        return None;
-    }
-    let subject = format!("{} {}", battle_faction_label(event.faction), event.name);
-    if event.start_max_sp > 0 && event.start_max_sp != event.max_sp {
-        return Some(format!(
-            "{}'s SP changed from {} of {} to {} of {}.",
-            subject, event.start_sp, event.start_max_sp, event.current_sp, event.max_sp
-        ));
-    }
-    if event.current_sp < event.start_sp {
-        return Some(format!(
-            "{} used {} SP. SP {} of {}.",
-            subject,
-            event.start_sp - event.current_sp,
-            event.current_sp,
-            event.max_sp
-        ));
-    }
-    if event.current_sp > event.start_sp {
-        return Some(format!(
-            "{} recovered {} SP. SP {} of {}.",
-            subject,
-            event.current_sp - event.start_sp,
-            event.current_sp,
-            event.max_sp
-        ));
-    }
-    None
-}
-
-pub(crate) fn format_battle_hp_result(event: &PendingBattleHpSpeech) -> Option<String> {
-    let messages = [
-        format_battle_hp_change(event),
-        format_battle_sp_change(event),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>();
-    (!messages.is_empty()).then(|| messages.join(" "))
-}
-
 pub(crate) unsafe fn battle_character_identity_if_available(
     character: usize,
 ) -> Option<(String, Option<String>)> {
@@ -673,6 +600,7 @@ pub(crate) unsafe fn current_battle_geo_symbol_effect_name(
 }
 
 pub(crate) fn reset_battle_result_speech() {
+    clear_battle_hits();
     if let Ok(mut state) = BATTLE_RESULT_SPEECH_STATE
         .get_or_init(|| Mutex::new(BattleResultSpeechState::default()))
         .lock()
@@ -689,10 +617,11 @@ pub(crate) fn reset_battle_result_speech() {
 
 pub(crate) unsafe fn poll_battle_result_speech(
     frame: u64,
+    base: usize,
     manager: usize,
     units: &[BattleUnitProbe],
 ) {
-    let (hp_events, samples) = {
+    let (mut hp_events, changing, samples) = {
         let Ok(mut state) = BATTLE_RESULT_SPEECH_STATE
             .get_or_init(|| Mutex::new(BattleResultSpeechState::default()))
             .lock()
@@ -724,13 +653,16 @@ pub(crate) unsafe fn poll_battle_result_speech(
                 max_hp: unit.max_hp,
                 current_sp: unit.current_sp,
                 max_sp: unit.max_sp,
+                level: unit.level,
+                conditions: unit.conditions,
                 tile_x: unit.tile_x,
                 tile_y: unit.tile_y,
             });
         }
         let resource_events =
             update_battle_result_speech_state(&mut state, manager, frame, &samples);
-        (resource_events, samples)
+        let changing = state.pending.keys().copied().collect::<HashSet<_>>();
+        (resource_events, changing, samples)
     };
     let movement_events = {
         let Ok(mut state) = BATTLE_ENEMY_MOVEMENT_SPEECH_STATE
@@ -741,14 +673,23 @@ pub(crate) unsafe fn poll_battle_result_speech(
         };
         update_battle_enemy_movement_speech_state(&mut state, manager, frame, &samples)
     };
-    let mut messages = movement_events
+    // Defeats matter most, so they come before anything that may be cut off.
+    hp_events.sort_by_key(|event| !battle_result_is_defeat(event));
+    let mut messages = hp_events
         .iter()
-        .map(format_battle_enemy_movement)
+        .filter_map(|event| {
+            let source = take_battle_hit_source(base, event.slot, &samples);
+            format_battle_result(event, &source)
+        })
         .collect::<Vec<_>>();
-    messages.extend(hp_events.iter().filter_map(format_battle_hp_result));
+    messages.extend(take_battle_actions_without_change(
+        base, frame, &changing, &samples,
+    ));
+    messages.extend(movement_events.iter().map(format_battle_enemy_movement));
     if messages.is_empty() {
         return;
     }
+    remember_battle_results(&messages);
 
     let message = messages.join(" ");
     let spoken = speak(&message, false);
@@ -774,9 +715,6 @@ pub(crate) unsafe fn poll_battle_result_speech(
 }
 
 pub(crate) unsafe fn poll_battle_result_speech_runtime(frame: u64) {
-    if frame % BATTLE_RESULT_PROBE_POLL_INTERVAL_FRAMES != 0 {
-        return;
-    }
     let Ok(base) = module_base() else {
         reset_battle_result_speech();
         return;
@@ -790,8 +728,14 @@ pub(crate) unsafe fn poll_battle_result_speech_runtime(frame: u64) {
         reset_battle_result_speech();
         return;
     }
+    if let Some(kind) = read_i32(manager.saturating_add(BATTLE_MANAGER_KIND_OFFSET)) {
+        poll_battle_phase(frame, manager, kind);
+    }
+    if frame % BATTLE_RESULT_PROBE_POLL_INTERVAL_FRAMES != 0 {
+        return;
+    }
     let (units, _) = build_battle_unit_probes(base, manager, None, 0);
-    poll_battle_result_speech(frame, manager, &units);
+    poll_battle_result_speech(frame, base, manager, &units);
 }
 
 pub(crate) fn format_battle_revenge_gauge(value: i16) -> Option<String> {
@@ -885,25 +829,42 @@ pub(crate) unsafe fn format_battle_skill_anchor_announcement(
     message
 }
 
+/// "HP 25 of 30, poisoned", or nothing for something without HP.
+pub(crate) fn format_battle_unit_health(unit: &BattleUnitProbe) -> Option<String> {
+    let mut parts = Vec::new();
+    if unit.current_hp >= 0 && unit.max_hp >= 0 {
+        parts.push(format!("HP {} of {}", unit.current_hp, unit.max_hp));
+    }
+    parts.extend(
+        battle_condition_labels(unit.conditions)
+            .into_iter()
+            .map(str::to_string),
+    );
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 pub(crate) fn format_battle_unit_description(
     unit: &BattleUnitProbe,
     name: &str,
     class_name: Option<&str>,
     geo_effect_name: Option<&str>,
-    ordinal: usize,
-    total: usize,
     is_active: bool,
     detailed: bool,
 ) -> String {
     let mut message = format!(
-        "{} {}, {} of {}.",
+        "{} {}. Tile {}, {}.",
         battle_faction_label(unit.faction),
         name,
-        ordinal,
-        total
+        unit.tile_x,
+        unit.tile_y
     );
     if let Some(effect_name) = geo_effect_name {
         message.push_str(&format!(" Effect: {}.", effect_name));
+    }
+    if detailed || !unit.geo_symbol {
+        if let Some(health) = format_battle_unit_health(unit) {
+            message.push_str(&format!(" {health}."));
+        }
     }
     if is_active {
         message.push_str(" Active unit.");
@@ -916,7 +877,6 @@ pub(crate) fn format_battle_unit_description(
             message.push_str(&format!(" Level {}.", unit.level));
         }
     }
-    message.push_str(&format!(" Tile {}, {}.", unit.tile_x, unit.tile_y));
     if let Some(elevation) = battle_accessible_elevation(unit.tile_height) {
         message.push_str(&format!(" Elevation {}.", elevation));
     }
@@ -927,9 +887,6 @@ pub(crate) fn format_battle_unit_description(
         ));
     }
     if detailed {
-        if unit.current_hp >= 0 && unit.max_hp >= 0 {
-            message.push_str(&format!(" HP {} of {}.", unit.current_hp, unit.max_hp));
-        }
         if !unit.geo_symbol && unit.current_sp >= 0 && unit.max_sp >= 0 {
             message.push_str(&format!(" SP {} of {}.", unit.current_sp, unit.max_sp));
         }
@@ -1008,15 +965,19 @@ pub(crate) unsafe fn cycle_battle_query_unit(frame: u64, snapshot: &BattleProbeS
     BATTLE_QUERY_SELECTED_SLOT.store(unit.slot, Ordering::SeqCst);
     let (name, class_name) = battle_unit_identity(snapshot.root, unit);
     let geo_effect_name = current_battle_geo_symbol_effect_name(unit);
-    let message = format_battle_unit_description(
+    let mut message = format_battle_unit_description(
         unit,
         &name,
         class_name.as_deref(),
         geo_effect_name.as_deref(),
-        index + 1,
-        snapshot.units.len(),
         snapshot.active_unit >= 0 && snapshot.active_unit as usize == unit.slot,
         false,
+    );
+    append_battle_unit_surroundings(
+        &mut message,
+        unit,
+        &snapshot.units,
+        (index + 1, snapshot.units.len()),
     );
     let spoken = speak(&message, true);
     log_line(&format!(
@@ -1033,6 +994,27 @@ pub(crate) unsafe fn cycle_battle_query_unit(frame: u64, snapshot: &BattleProbeS
     ));
 }
 
+/// Ends a unit description, with "1 of 10" as the very last thing.
+pub(crate) unsafe fn append_battle_unit_surroundings(
+    message: &mut String,
+    unit: &BattleUnitProbe,
+    units: &[BattleUnitProbe],
+    (ordinal, total): (usize, usize),
+) {
+    if let Some(position) = format_battle_tower_position(units, unit.slot) {
+        message.push(' ');
+        message.push_str(&position);
+    }
+    if let Some(hazard) = module_base()
+        .ok()
+        .and_then(|base| battle_tile_hazard(base, unit.tile_x, unit.tile_y))
+    {
+        message.push(' ');
+        message.push_str(hazard);
+    }
+    message.push_str(&format!(" {ordinal} of {total}."));
+}
+
 pub(crate) unsafe fn announce_selected_battle_unit(frame: u64, snapshot: &BattleProbeSnapshot) {
     let Some((index, unit)) = selected_battle_query_unit(snapshot) else {
         let message = "No battle units are available.";
@@ -1046,15 +1028,19 @@ pub(crate) unsafe fn announce_selected_battle_unit(frame: u64, snapshot: &Battle
     BATTLE_QUERY_SELECTED_SLOT.store(unit.slot, Ordering::SeqCst);
     let (name, class_name) = battle_unit_identity(snapshot.root, unit);
     let geo_effect_name = current_battle_geo_symbol_effect_name(unit);
-    let message = format_battle_unit_description(
+    let mut message = format_battle_unit_description(
         unit,
         &name,
         class_name.as_deref(),
         geo_effect_name.as_deref(),
-        index + 1,
-        snapshot.units.len(),
         snapshot.active_unit >= 0 && snapshot.active_unit as usize == unit.slot,
         true,
+    );
+    append_battle_unit_surroundings(
+        &mut message,
+        unit,
+        &snapshot.units,
+        (index + 1, snapshot.units.len()),
     );
     let spoken = speak(&message, true);
     log_line(&format!(

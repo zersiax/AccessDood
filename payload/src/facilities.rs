@@ -14,6 +14,14 @@ pub(crate) const SHOP_CATEGORY_OFFSET: usize = 0x4C548;
 
 pub(crate) const SHOP_SPEECH_POLL_INTERVAL_FRAMES: u64 = 2;
 
+const SHOP_PROMPT_OPEN_OFFSET: usize = 0x5235C;
+const SHOP_AMOUNT_OFFSET: usize = 0x52360;
+const SHOP_MARKED_TOTAL_OFFSET: usize = 0x52368;
+const SHOP_MARKED_COUNT_OFFSET: usize = 0x56D28;
+const SHOP_MAX_AMOUNT: i32 = 2_000;
+
+static SHOP_PROMPT_LAST: Mutex<Option<ShopPrompt>> = Mutex::new(None);
+
 pub(crate) const STRATEGY_ASSEMBLY_SENATOR_UI_SNAPSHOT_SIZE: usize = 0x40_228;
 
 pub(crate) const CHEAT_SHOP_UI_SNAPSHOT_SIZE: usize = 0xF628;
@@ -904,6 +912,121 @@ pub(crate) fn shop_speech_should_announce(
         || previous.description != current.description
 }
 
+/// The amount picker when buying, or the confirmation when selling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ShopPrompt {
+    Buy {
+        item: usize,
+        amount: i32,
+        total: i64,
+        funds: Option<i64>,
+    },
+    SellOne {
+        label: String,
+        total: i64,
+    },
+    SellMarked {
+        count: i32,
+        total: i64,
+    },
+}
+
+pub(crate) fn format_shop_prompt(previous: Option<&ShopPrompt>, current: &ShopPrompt) -> String {
+    match current {
+        ShopPrompt::Buy {
+            item,
+            amount,
+            total,
+            funds,
+        } => {
+            let opened =
+                !matches!(previous, Some(ShopPrompt::Buy { item: old, .. }) if old == item);
+            let short = funds.is_some_and(|funds| *total > funds);
+            let mut message = if opened {
+                format!("How many? {amount}, {total} HL")
+            } else {
+                format!("{amount}, {total} HL")
+            };
+            if short {
+                message.push_str(", not enough HL");
+            }
+            message.push('.');
+            if let (true, Some(funds)) = (opened, funds) {
+                message.push_str(&format!(" You have {funds} HL."));
+            }
+            message
+        }
+        ShopPrompt::SellOne { label, total } => format!("Sell {label} for {total} HL?"),
+        ShopPrompt::SellMarked { count, total } => format!(
+            "Sell {count} {} for {total} HL?",
+            if *count == 1 { "item" } else { "items" }
+        ),
+    }
+}
+
+unsafe fn read_shop_prompt(base: usize) -> Option<ShopPrompt> {
+    if FACILITY_UI_KIND.load(Ordering::SeqCst) != FACILITY_SHOP {
+        return None;
+    }
+    let root = SHOP_UI_ROOT.load(Ordering::SeqCst);
+    if root < 0x10000 || read_u8(root.checked_add(SHOP_PROMPT_OPEN_OFFSET)?)? != 1 {
+        return None;
+    }
+    let mode = read_i32(root.checked_add(SHOP_MODE_OFFSET)?)?;
+    let selection = shop_list_selection(base, active_shop_item_control(root, mode)?)?;
+    if mode == 0 {
+        let amount = read_i32(root.checked_add(SHOP_AMOUNT_OFFSET)?)?;
+        if !(1..=SHOP_MAX_AMOUNT).contains(&amount) {
+            return None;
+        }
+        let price = shop_item_price(base, selection.item_record, mode)?;
+        return Some(ShopPrompt::Buy {
+            item: selection.item_record,
+            amount,
+            total: price.checked_mul(i64::from(amount))?,
+            funds: read_current_hl(base).and_then(|hl| i64::try_from(hl).ok()),
+        });
+    }
+    let count = read_i32(root.checked_add(SHOP_MARKED_COUNT_OFFSET)?)?;
+    if (1..=SHOP_MAX_AMOUNT).contains(&count) {
+        return Some(ShopPrompt::SellMarked {
+            count,
+            total: read_i64(root.checked_add(SHOP_MARKED_TOTAL_OFFSET)?)?,
+        });
+    }
+    let (label, _) = item_instance_menu_label(base, selection.item_record, false)?;
+    Some(ShopPrompt::SellOne {
+        label,
+        total: shop_item_price(base, selection.item_record, mode)?,
+    })
+}
+
+/// Returns true while the prompt is open. When it closes, the focused item is
+/// read again so the player knows they are back in the list.
+unsafe fn poll_shop_prompt_speech(base: usize, frame: u64) -> bool {
+    let current = read_shop_prompt(base);
+    let Ok(mut last) = SHOP_PROMPT_LAST.lock() else {
+        return current.is_some();
+    };
+    if *last == current {
+        return current.is_some();
+    }
+    let previous = std::mem::replace(&mut *last, current.clone());
+    drop(last);
+    let Some(current) = current else {
+        if let Ok(mut item) = shop_speech_last().lock() {
+            *item = None;
+        }
+        return false;
+    };
+    let message = format_shop_prompt(previous.as_ref(), &current);
+    let spoken = speak(&message, true);
+    log_line(&format!(
+        "shop_prompt frame={frame} prompt={current:?} text={message:?} returned={spoken}"
+    ));
+    true
+}
+
 pub(crate) unsafe fn poll_shop_speech(frame: u64) {
     if frame % SHOP_SPEECH_POLL_INTERVAL_FRAMES != 0 {
         return;
@@ -911,6 +1034,9 @@ pub(crate) unsafe fn poll_shop_speech(frame: u64) {
     let Ok(base) = module_base() else {
         return;
     };
+    if poll_shop_prompt_speech(base, frame) {
+        return;
+    }
     let snapshot = build_shop_speech_snapshot(base);
     let should_announce = {
         let Ok(mut last) = shop_speech_last().lock() else {
@@ -1397,6 +1523,7 @@ pub(crate) fn context_detail_provider_name(provider: ContextDetailProvider) -> &
         ContextDetailProvider::CheatShop => "cheat_shop",
         ContextDetailProvider::SquadShop => "squad_shop",
         ContextDetailProvider::EquipmentItem => "equipment_item",
+        ContextDetailProvider::ItemsScreen => "items_screen",
         ContextDetailProvider::BattleItem => "battle_item",
         ContextDetailProvider::BattleBonusList => "battle_bonus_list",
     }

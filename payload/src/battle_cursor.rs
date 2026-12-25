@@ -18,11 +18,7 @@ pub(crate) const BATTLE_MAP_EXPLORE_INPUT_WINDOW_FRAMES: u64 = 16;
 
 pub(crate) const BATTLE_MAP_DIRECTION_SPEECH_TIMEOUT_FRAMES: u64 = 20;
 
-pub(crate) const BATTLE_UNIT_CYCLE_SPEECH_SETTLE_FRAMES: u64 = 2;
-
-pub(crate) const BATTLE_UNIT_CYCLE_SPEECH_TIMEOUT_FRAMES: u64 = 30;
-
-pub(crate) const BATTLE_SKILL_TARGET_SPEECH_DEBOUNCE_FRAMES: u64 = 1;
+pub(crate) const BATTLE_TARGET_SPEECH_SETTLE_FRAMES: u64 = 3;
 
 pub(crate) const BATTLE_UNIT_PROBE_CACHE_MAX_AGE_FRAMES: u64 = 2;
 
@@ -66,14 +62,6 @@ pub(crate) static BATTLE_MAP_EXPLORE_MANAGER: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) static BATTLE_MAP_DIRECTION_SPEECH_PENDING: OnceLock<
     Mutex<Option<BattleMapDirectionSpeechRequest>>,
-> = OnceLock::new();
-
-pub(crate) static BATTLE_UNIT_CYCLE_SPEECH_PENDING: OnceLock<
-    Mutex<Option<BattleUnitCycleSpeechRequest>>,
-> = OnceLock::new();
-
-pub(crate) static BATTLE_ENEMY_UNIT_CYCLE_SPEECH_PENDING: OnceLock<
-    Mutex<Option<BattleUnitCycleSpeechRequest>>,
 > = OnceLock::new();
 
 pub(crate) fn update_battle_target_context(
@@ -269,15 +257,13 @@ pub(crate) fn battle_free_map_cursor_baseline_source(
     manager_kind: i32,
     manual_map_input_active: bool,
     has_free_map_baseline: bool,
-    unit_cycle_pending: bool,
 ) -> Option<&'static str> {
     if manager_kind == BATTLE_COMMAND_MANAGER_KIND {
         return Some("command");
     }
     (manager_kind == BATTLE_FREE_MAP_MANAGER_KIND
         && !manual_map_input_active
-        && !has_free_map_baseline
-        && !unit_cycle_pending)
+        && !has_free_map_baseline)
         .then_some("idle_entry")
 }
 
@@ -286,11 +272,13 @@ pub(crate) fn battle_unit_slots_at_tile(
     cursor_x: i32,
     cursor_y: i32,
 ) -> Vec<usize> {
-    units
+    let mut slots = units
         .iter()
         .filter(|unit| unit.tile_x == cursor_x && unit.tile_y == cursor_y)
         .map(|unit| unit.slot)
-        .collect()
+        .collect::<Vec<_>>();
+    sort_battle_slots_by_tower(units, &mut slots);
+    slots
 }
 
 pub(crate) fn join_battle_target_labels(labels: &[String]) -> String {
@@ -700,23 +688,27 @@ pub(crate) fn update_battle_cursor_speech_state(
         state.pending = None;
         return None;
     }
-    let same_skill_target_coordinate = state.spoken.as_ref().is_some_and(|spoken| {
-        spoken.manager == current.manager
-            && spoken.manager_kind == current.manager_kind
-            && spoken.cursor_x == current.cursor_x
-            && spoken.cursor_y == current.cursor_y
-    });
-    if current.manager_kind == BATTLE_SKILL_TARGET_MANAGER_KIND && same_skill_target_coordinate {
+    // The game works out targets and forecasts a few frames after the cursor
+    // moves. Waiting for them avoids reading the previous tile's.
+    if matches!(
+        current.manager_kind,
+        BATTLE_SKILL_TARGET_MANAGER_KIND | BATTLE_ACTION_TARGET_MANAGER_KIND
+    ) {
         let stable = state
             .pending
             .as_ref()
             .is_some_and(|(pending, first_frame)| {
                 pending == current
-                    && frame.saturating_sub(*first_frame)
-                        >= BATTLE_SKILL_TARGET_SPEECH_DEBOUNCE_FRAMES
+                    && frame.saturating_sub(*first_frame) >= BATTLE_TARGET_SPEECH_SETTLE_FRAMES
             });
         if !stable {
-            state.pending = Some((current.clone(), frame));
+            if state
+                .pending
+                .as_ref()
+                .is_none_or(|(pending, _)| pending != current)
+            {
+                state.pending = Some((current.clone(), frame));
+            }
             return None;
         }
     }
@@ -842,7 +834,7 @@ pub(crate) fn log_battle_cursor_runtime_observation(
         .ok()
         .is_some_and(|pending| pending.is_some());
     log_line(&format!(
-        "battle_cursor_observed frame={} manager=0x{:X} kind={} cursor={:?} scene={} camera_preset={} manual={} baseline={:?} direction_pending={} cycle_pending={}",
+        "battle_cursor_observed frame={} manager=0x{:X} kind={} cursor={:?} scene={} camera_preset={} manual={} baseline={:?} direction_pending={}",
         frame,
         observation.manager,
         observation.manager_kind,
@@ -851,8 +843,7 @@ pub(crate) fn log_battle_cursor_runtime_observation(
         observation.camera_preset,
         manual_map_input_active,
         baseline,
-        direction_pending,
-        battle_unit_cycle_speech_is_pending()
+        direction_pending
     ));
 }
 
@@ -978,13 +969,6 @@ pub(crate) unsafe fn read_battle_cursor_tile(base: usize) -> Option<(i32, i32)> 
     let cursor_x = battle_world_to_tile(world_x, tile_size);
     let cursor_y = battle_world_to_tile(world_y, tile_size);
     (cursor_x != i32::MIN && cursor_y != i32::MIN).then_some((cursor_x, cursor_y))
-}
-
-pub(crate) unsafe fn read_battle_cursor_world_bits(base: usize) -> Option<(u32, u32)> {
-    Some((
-        read_f32_scalar_at(base.saturating_add(BATTLE_CURSOR_WORLD_X_GLOBAL_OFFSET))?.to_bits(),
-        read_f32_scalar_at(base.saturating_add(BATTLE_CURSOR_WORLD_Y_GLOBAL_OFFSET))?.to_bits(),
-    ))
 }
 
 pub(crate) fn update_battle_base_panel_location(
@@ -1336,14 +1320,10 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
         reset_battle_map_direction_speech();
     }
     let has_free_map_baseline = battle_free_map_cursor_speech_baseline(manager).is_some();
-    let unit_cycle_pending = manager_kind == BATTLE_FREE_MAP_MANAGER_KIND
-        && !manual_map_input_active
-        && battle_unit_cycle_speech_is_pending();
     if let Some(source) = battle_free_map_cursor_baseline_source(
         manager_kind,
         manual_map_input_active,
         has_free_map_baseline,
-        unit_cycle_pending,
     ) {
         // Move confirmation returns to the character command menu before the
         // player cancels back to free exploration. The cursor beneath that
@@ -1817,7 +1797,12 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
         &mode_detail,
         &tile_announcement,
         "",
-        tower_slots.len(),
+        // A list of the tower's members already starts with its size.
+        if hovered_slots.len() > 1 {
+            0
+        } else {
+            tower_slots.len()
+        },
         throw_range,
         announce_mode,
         announce_tile || announce_target,
@@ -1838,115 +1823,6 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
     ));
 }
 
-pub(crate) fn battle_unit_cycle_speech_pending(
-    kind: BattleUnitCycleKind,
-) -> &'static Mutex<Option<BattleUnitCycleSpeechRequest>> {
-    match kind {
-        BattleUnitCycleKind::Ally => {
-            BATTLE_UNIT_CYCLE_SPEECH_PENDING.get_or_init(|| Mutex::new(None))
-        }
-        BattleUnitCycleKind::Enemy => {
-            BATTLE_ENEMY_UNIT_CYCLE_SPEECH_PENDING.get_or_init(|| Mutex::new(None))
-        }
-    }
-}
-
-pub(crate) fn reset_battle_unit_cycle_speech(kind: BattleUnitCycleKind) {
-    if let Ok(mut pending) = battle_unit_cycle_speech_pending(kind).lock() {
-        *pending = None;
-    }
-}
-
-pub(crate) fn battle_unit_cycle_speech_is_pending() -> bool {
-    [BattleUnitCycleKind::Ally, BattleUnitCycleKind::Enemy]
-        .into_iter()
-        .any(|kind| {
-            battle_unit_cycle_speech_pending(kind)
-                .lock()
-                .ok()
-                .is_some_and(|pending| pending.is_some())
-        })
-}
-
-pub(crate) unsafe fn arm_battle_unit_cycle_speech(frame: u64, kind: BattleUnitCycleKind) {
-    let Ok(base) = module_base() else {
-        reset_battle_unit_cycle_speech(kind);
-        return;
-    };
-    let manager = read_usize(base.saturating_add(BATTLE_ACTIVE_STATE_PTR_OFFSET)).unwrap_or(0);
-    if manager < 0x10000
-        || read_i32(manager.saturating_add(BATTLE_MANAGER_KIND_OFFSET))
-            != Some(BATTLE_FREE_MAP_MANAGER_KIND)
-    {
-        reset_battle_unit_cycle_speech(kind);
-        return;
-    }
-    let Some(current_cursor) = read_battle_cursor_tile(base) else {
-        reset_battle_unit_cycle_speech(kind);
-        return;
-    };
-
-    reset_battle_map_direction_speech();
-    reset_battle_unit_cycle_speech(kind.opposite());
-    let (origin_x, origin_y) =
-        battle_free_map_cursor_speech_baseline(manager).unwrap_or(current_cursor);
-    let candidate = BattleUnitCycleSpeechRequest {
-        manager,
-        origin_x,
-        origin_y,
-        origin_active_unit: read_i32(manager.saturating_add(BATTLE_ACTIVE_UNIT_INDEX_OFFSET))
-            .unwrap_or(-1),
-        origin_previous_unit: read_i32(manager.saturating_add(BATTLE_PREVIOUS_UNIT_INDEX_OFFSET))
-            .unwrap_or(-1),
-        requested_frame: frame,
-        latest_requested_frame: frame,
-        expires_frame: frame.saturating_add(BATTLE_UNIT_CYCLE_SPEECH_TIMEOUT_FRAMES),
-        press_count: 1,
-        candidate: None,
-    };
-    if let Ok(mut pending) = battle_unit_cycle_speech_pending(kind).lock() {
-        let request = coalesce_battle_unit_cycle_request(*pending, candidate);
-        *pending = Some(request);
-        log_line(&format!(
-            "battle_unit_cycle_speech armed frame={} key={} kind={} first_frame={} manager=0x{:X} origin=({},{}) origin_active_unit={} origin_previous_unit={} presses={} resolve_after={} expires={}",
-            frame,
-            kind.key_label(),
-            kind.label(),
-            request.requested_frame,
-            manager,
-            request.origin_x,
-            request.origin_y,
-            request.origin_active_unit,
-            request.origin_previous_unit,
-            request.press_count,
-            request
-                .latest_requested_frame
-                .saturating_add(BATTLE_UNIT_CYCLE_SPEECH_SETTLE_FRAMES),
-            request.expires_frame
-        ));
-    }
-}
-
-pub(crate) fn coalesce_battle_unit_cycle_request(
-    existing: Option<BattleUnitCycleSpeechRequest>,
-    candidate: BattleUnitCycleSpeechRequest,
-) -> BattleUnitCycleSpeechRequest {
-    let Some(mut existing) = existing.filter(|existing| {
-        existing.manager == candidate.manager && candidate.requested_frame <= existing.expires_frame
-    }) else {
-        return candidate;
-    };
-    existing.latest_requested_frame = candidate.requested_frame;
-    existing.expires_frame = candidate.expires_frame;
-    existing.press_count = existing.press_count.saturating_add(1);
-    existing.origin_x = candidate.origin_x;
-    existing.origin_y = candidate.origin_y;
-    existing.origin_active_unit = candidate.origin_active_unit;
-    existing.origin_previous_unit = candidate.origin_previous_unit;
-    existing.candidate = None;
-    existing
-}
-
 pub(crate) fn battle_unit_cycle_roster(
     units: &[BattleUnitProbe],
     kind: BattleUnitCycleKind,
@@ -1956,336 +1832,6 @@ pub(crate) fn battle_unit_cycle_roster(
         .filter(|unit| unit.faction == kind.faction() && unit.current_hp > 0)
         .cloned()
         .collect()
-}
-
-pub(crate) fn battle_unit_cycle_index(
-    units: &[BattleUnitProbe],
-    selected_slot: i32,
-) -> Option<usize> {
-    (selected_slot >= 0)
-        .then_some(selected_slot as usize)
-        .and_then(|slot| units.iter().position(|unit| unit.slot == slot))
-}
-
-pub(crate) fn battle_unit_cycle_semantic_slot(
-    kind: BattleUnitCycleKind,
-    active_unit: i32,
-    previous_unit: i32,
-) -> i32 {
-    match kind {
-        BattleUnitCycleKind::Ally => active_unit,
-        BattleUnitCycleKind::Enemy => previous_unit,
-    }
-}
-
-pub(crate) fn battle_unit_cycle_selection_at_cursor(
-    units: &[BattleUnitProbe],
-    kind: BattleUnitCycleKind,
-    active_unit: i32,
-    previous_unit: i32,
-    cursor_world_x_bits: u32,
-    cursor_world_y_bits: u32,
-    base_panel: bool,
-) -> Option<BattleUnitCycleSelection> {
-    let semantic_slot = battle_unit_cycle_semantic_slot(kind, active_unit, previous_unit);
-    if let Some(unit) = (semantic_slot >= 0)
-        .then_some(semantic_slot as usize)
-        .and_then(|slot| units.iter().find(|unit| unit.slot == slot))
-        .filter(|unit| {
-            unit.world_bits[0] == cursor_world_x_bits && unit.world_bits[2] == cursor_world_y_bits
-        })
-    {
-        return Some(BattleUnitCycleSelection::Unit(unit.slot));
-    }
-    (kind.includes_base_panel() && base_panel).then_some(BattleUnitCycleSelection::BasePanel)
-}
-
-pub(crate) fn same_battle_unit_cycle_destination(
-    left: &BattleUnitCycleCandidate,
-    right: &BattleUnitCycleCandidate,
-) -> bool {
-    left.selection == right.selection
-        && left.cursor_x == right.cursor_x
-        && left.cursor_y == right.cursor_y
-        && left.cursor_world_x_bits == right.cursor_world_x_bits
-        && left.cursor_world_y_bits == right.cursor_world_y_bits
-}
-
-pub(crate) fn observe_battle_unit_cycle_candidate(
-    request: &mut BattleUnitCycleSpeechRequest,
-    observed: Option<BattleUnitCycleCandidate>,
-    frame: u64,
-) -> Option<BattleUnitCycleCandidate> {
-    let Some(mut observed) = observed else {
-        request.candidate = None;
-        return None;
-    };
-    if let Some(previous) = request
-        .candidate
-        .filter(|previous| same_battle_unit_cycle_destination(previous, &observed))
-    {
-        observed.first_observed_frame = previous.first_observed_frame;
-    } else {
-        observed.first_observed_frame = frame;
-    }
-    request.candidate = Some(observed);
-    Some(observed)
-}
-
-pub(crate) fn battle_unit_cycle_candidate_changed(
-    request: &BattleUnitCycleSpeechRequest,
-    kind: BattleUnitCycleKind,
-    candidate: &BattleUnitCycleCandidate,
-) -> bool {
-    if candidate.cursor_x != request.origin_x || candidate.cursor_y != request.origin_y {
-        return true;
-    }
-    match candidate.selection {
-        BattleUnitCycleSelection::Unit(slot) => {
-            battle_unit_cycle_semantic_slot(
-                kind,
-                request.origin_active_unit,
-                request.origin_previous_unit,
-            ) != slot as i32
-        }
-        BattleUnitCycleSelection::BasePanel => false,
-    }
-}
-
-pub(crate) fn battle_unit_cycle_candidate_ready(
-    request: &BattleUnitCycleSpeechRequest,
-    kind: BattleUnitCycleKind,
-    candidate: &BattleUnitCycleCandidate,
-    frame: u64,
-    allow_unchanged: bool,
-) -> bool {
-    frame.saturating_sub(candidate.first_observed_frame) >= BATTLE_UNIT_CYCLE_SPEECH_SETTLE_FRAMES
-        && (allow_unchanged || battle_unit_cycle_candidate_changed(request, kind, candidate))
-}
-
-pub(crate) fn battle_unit_cycle_ready_to_resolve(
-    request: &BattleUnitCycleSpeechRequest,
-    frame: u64,
-) -> bool {
-    frame.saturating_sub(request.latest_requested_frame) >= BATTLE_UNIT_CYCLE_SPEECH_SETTLE_FRAMES
-}
-
-pub(crate) unsafe fn poll_battle_unit_cycle_speech(frame: u64, kind: BattleUnitCycleKind) {
-    let request = {
-        let Ok(pending) = battle_unit_cycle_speech_pending(kind).lock() else {
-            return;
-        };
-        *pending
-    };
-    let Some(request) = request else {
-        return;
-    };
-    if !battle_unit_cycle_ready_to_resolve(&request, frame) {
-        return;
-    }
-
-    let Ok(base) = module_base() else {
-        reset_battle_unit_cycle_speech(kind);
-        return;
-    };
-    let manager = read_usize(base.saturating_add(BATTLE_ACTIVE_STATE_PTR_OFFSET)).unwrap_or(0);
-    let manager_kind = if manager >= 0x10000 {
-        read_i32(manager.saturating_add(BATTLE_MANAGER_KIND_OFFSET)).unwrap_or(i32::MIN)
-    } else {
-        i32::MIN
-    };
-    if manager != request.manager || manager_kind != BATTLE_FREE_MAP_MANAGER_KIND {
-        reset_battle_unit_cycle_speech(kind);
-        return;
-    }
-    let Some((cursor_x, cursor_y)) = read_battle_cursor_tile(base) else {
-        if frame >= request.expires_frame {
-            reset_battle_unit_cycle_speech(kind);
-        }
-        return;
-    };
-    let Some((cursor_world_x_bits, cursor_world_y_bits)) = read_battle_cursor_world_bits(base)
-    else {
-        if frame >= request.expires_frame {
-            reset_battle_unit_cycle_speech(kind);
-        }
-        return;
-    };
-    let active_unit =
-        read_i32(manager.saturating_add(BATTLE_ACTIVE_UNIT_INDEX_OFFSET)).unwrap_or(-1);
-    let previous_unit =
-        read_i32(manager.saturating_add(BATTLE_PREVIOUS_UNIT_INDEX_OFFSET)).unwrap_or(-1);
-    let (all_units, hovered_slots) =
-        build_battle_unit_probes(base, manager, Some((cursor_x, cursor_y)), 0);
-    let units = battle_unit_cycle_roster(&all_units, kind);
-    let base_panel = battle_cursor_is_base_panel(manager, cursor_x, cursor_y);
-    let observed_selection = battle_unit_cycle_selection_at_cursor(
-        &units,
-        kind,
-        active_unit,
-        previous_unit,
-        cursor_world_x_bits,
-        cursor_world_y_bits,
-        base_panel,
-    );
-    let observed = observed_selection.map(|selection| BattleUnitCycleCandidate {
-        selection,
-        cursor_x,
-        cursor_y,
-        cursor_world_x_bits,
-        cursor_world_y_bits,
-        first_observed_frame: frame,
-    });
-    let allow_unchanged = match kind {
-        BattleUnitCycleKind::Enemy => units.len() == 1,
-        BattleUnitCycleKind::Ally => units.is_empty() && base_panel,
-    };
-    let resolved = {
-        let Ok(mut pending) = battle_unit_cycle_speech_pending(kind).lock() else {
-            return;
-        };
-        let Some(live_request) = pending.as_mut() else {
-            return;
-        };
-        if live_request.manager != request.manager
-            || live_request.requested_frame != request.requested_frame
-            || live_request.latest_requested_frame != request.latest_requested_frame
-        {
-            return;
-        }
-        let candidate = observe_battle_unit_cycle_candidate(live_request, observed, frame);
-        let ready = candidate.as_ref().is_some_and(|candidate| {
-            battle_unit_cycle_candidate_ready(live_request, kind, candidate, frame, allow_unchanged)
-        });
-        if !ready && frame < live_request.expires_frame {
-            return;
-        }
-        let resolved = ready.then_some(candidate).flatten();
-        *pending = None;
-        resolved
-    };
-
-    sync_battle_free_map_cursor_speech(base, manager, cursor_x, cursor_y);
-    if let Some(BattleUnitCycleCandidate {
-        selection: BattleUnitCycleSelection::Unit(slot),
-        first_observed_frame,
-        ..
-    }) = resolved
-    {
-        let Some(index) = battle_unit_cycle_index(&units, slot as i32) else {
-            return;
-        };
-        let unit = &units[index];
-        BATTLE_QUERY_SELECTED_SLOT.store(unit.slot, Ordering::SeqCst);
-        let (name, class_name) = battle_unit_identity(manager, unit);
-        let geo_effect_name = current_battle_geo_symbol_effect_name(unit);
-        let message = format!(
-            "Selected {}",
-            format_battle_unit_description(
-                unit,
-                &name,
-                class_name.as_deref(),
-                geo_effect_name.as_deref(),
-                index + 1,
-                units.len(),
-                kind == BattleUnitCycleKind::Ally
-                    && active_unit >= 0
-                    && active_unit as usize == unit.slot,
-                false,
-            )
-        );
-        let spoken = speak(&message, true);
-        let semantic_source = match kind {
-            BattleUnitCycleKind::Ally => "manager_active_unit",
-            BattleUnitCycleKind::Enemy => "manager_previous_unit",
-        };
-        log_line(&format!(
-            "battle_unit_cycle_speak frame={} key={} kind={} first_requested_frame={} latest_requested_frame={} presses={} manager=0x{:X} cursor=({},{}) cursor_world=(0x{:08X},0x{:08X}) slot={} source={} candidate_first_frame={} active_unit={} previous_unit={} speech={} message={:?}",
-            frame,
-            kind.key_label(),
-            kind.label(),
-            request.requested_frame,
-            request.latest_requested_frame,
-            request.press_count,
-            manager,
-            cursor_x,
-            cursor_y,
-            cursor_world_x_bits,
-            cursor_world_y_bits,
-            unit.slot,
-            semantic_source,
-            first_observed_frame,
-            active_unit,
-            previous_unit,
-            spoken,
-            message
-        ));
-        return;
-    }
-
-    let narration = battle_tile_narration(BATTLE_FREE_MAP_MANAGER_KIND);
-    let (tile_height, origin_height) = if narration == BattleTileNarration::Advanced {
-        let origin_height = (active_unit >= 0)
-            .then_some(active_unit as usize)
-            .and_then(|slot| all_units.iter().find(|unit| unit.slot == slot))
-            .map(|unit| unit.tile_height)
-            .filter(|height| *height != i16::MIN);
-        (
-            read_battle_tile_height(base, cursor_x, cursor_y),
-            origin_height,
-        )
-    } else {
-        (None, None)
-    };
-    let tile_message = format_battle_cursor_announcement(
-        base,
-        manager,
-        cursor_x,
-        cursor_y,
-        &hovered_slots,
-        &all_units,
-        base_panel,
-        read_battle_geo_panel_color(base, cursor_x, cursor_y),
-        tile_height,
-        origin_height,
-        narration,
-        "",
-    );
-    let prefix = match resolved.map(|candidate| candidate.selection) {
-        Some(BattleUnitCycleSelection::BasePanel) => "Selected",
-        Some(BattleUnitCycleSelection::Unit(_)) => "Cycle target unavailable",
-        None if units.is_empty() => match kind {
-            BattleUnitCycleKind::Ally => "No living ally target",
-            BattleUnitCycleKind::Enemy => "No living enemy target",
-        },
-        None => "Cycle target unavailable",
-    };
-    let message = format!("{}. {}", prefix, tile_message);
-    let spoken = speak(&message, true);
-    let source = if resolved.is_some() {
-        "settled_base_panel"
-    } else {
-        "timeout_no_consistent_destination"
-    };
-    log_line(&format!(
-        "battle_unit_cycle_speak frame={} key={} kind={} first_requested_frame={} latest_requested_frame={} presses={} manager=0x{:X} cursor=({},{}) cursor_world=(0x{:08X},0x{:08X}) slot=none source={} active_unit={} previous_unit={} speech={} message={:?}",
-        frame,
-        kind.key_label(),
-        kind.label(),
-        request.requested_frame,
-        request.latest_requested_frame,
-        request.press_count,
-        manager,
-        cursor_x,
-        cursor_y,
-        cursor_world_x_bits,
-        cursor_world_y_bits,
-        source,
-        active_unit,
-        previous_unit,
-        spoken,
-        message
-    ));
 }
 
 pub(crate) fn format_battle_cursor_unit_description(
@@ -2298,6 +1844,11 @@ pub(crate) fn format_battle_cursor_unit_description(
     let mut message = format!("{} {}", battle_faction_label(unit.faction), name);
     if let Some(effect_name) = geo_effect_name {
         message.push_str(&format!(", effect {}", effect_name));
+    }
+    if !unit.geo_symbol || detail != BattleUnitNarrationDetail::Concise {
+        if let Some(health) = format_battle_unit_health(unit) {
+            message.push_str(&format!(", {health}"));
+        }
     }
     if detail == BattleUnitNarrationDetail::Full && !unit.geo_symbol {
         if let Some(class_name) = class_name {
@@ -2312,9 +1863,6 @@ pub(crate) fn format_battle_cursor_unit_description(
             ", facing {}",
             battle_facing_direction_label(battle_facing_orientation(unit.facing_angle))
         ));
-    }
-    if detail != BattleUnitNarrationDetail::Concise && unit.current_hp >= 0 && unit.max_hp >= 0 {
-        message.push_str(&format!(", HP {} of {}", unit.current_hp, unit.max_hp));
     }
     if detail == BattleUnitNarrationDetail::Full
         && !unit.geo_symbol
@@ -2361,6 +1909,10 @@ pub(crate) unsafe fn format_battle_cursor_announcement(
             message.push_str(&elevation);
         }
     }
+    if let Some(hazard) = battle_tile_hazard(base, cursor_x, cursor_y) {
+        message.push(' ');
+        message.push_str(hazard);
+    }
     let unit_detail = battle_unit_narration_detail(narration);
     let include_empty = narration == BattleTileNarration::Advanced || status.is_empty();
     let contents = format_battle_cursor_contents_announcement(
@@ -2403,7 +1955,13 @@ pub(crate) unsafe fn format_battle_cursor_contents_announcement(
             message.push_str("Empty.");
         }
     } else {
-        for unit in hovered {
+        let tower = battle_tower_with(units, hovered[0].slot);
+        let whole_tower = hovered.len() > 1 && !tower.is_empty();
+        if whole_tower {
+            message.push_str(&format!("Tower of {}, bottom to top.", tower.len()));
+        }
+        let single = hovered.len() == 1;
+        for (index, unit) in hovered.into_iter().enumerate() {
             let (name, class_name) = battle_unit_identity(manager, unit);
             let geo_effect_name = unit
                 .geo_symbol
@@ -2417,8 +1975,19 @@ pub(crate) unsafe fn format_battle_cursor_contents_announcement(
                 &name,
                 class_name.as_deref(),
                 geo_effect_name.as_deref(),
-                detail,
+                // One direction is enough for a whole tower.
+                if whole_tower && index > 0 && detail == BattleUnitNarrationDetail::Concise {
+                    BattleUnitNarrationDetail::Target
+                } else {
+                    detail
+                },
             ));
+            if single {
+                if let Some(position) = format_battle_tower_position(units, unit.slot) {
+                    message.push(' ');
+                    message.push_str(&position);
+                }
+            }
         }
     }
     if base_panel {

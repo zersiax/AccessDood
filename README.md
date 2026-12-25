@@ -124,7 +124,9 @@ These are the game's standard keyboard controls. You can change them in the game
 
 ## AccessDood's keys
 
-- F1, F2 and F3: read parts of the detailed [Status screen](#reading-a-characters-status-screen).
+- Z and X: in battle, go through allies or enemies, nearest first. They also work [while you choose a target](#attacking).
+- F1: in battle, repeat [what happened](#what-happens-on-the-map) since your last order. Shift+F1 goes back through it one result at a time.
+- F1, F2 and F3 on the detailed [Status screen](#reading-a-characters-status-screen): read parts of it.
 - F4: how much HL you have.
 - F5: how much Mana the current character has.
 - F6: turn reading of voiced dialogue off or on.
@@ -143,7 +145,7 @@ What you switch with F6, F10 and Shift+H goes back to normal each time you start
 
 You don't need to press anything to have menus read. Move through a menu and each item is read, with its price, level, amount or description where it has one.
 
-- Press **F12** for more about the current item. For a weapon, that means its full details.
+- Press **F12** for more about the current item. For a weapon or other item, that means its full details. This works in the shops, on the Equip screen, in the Items screen of the main menu and in the item list during battle.
 - Yes or No questions are read together with the answer you are on.
 - Dialogue is read as it appears, including tutorials and shopkeepers' greetings.
 
@@ -203,7 +205,7 @@ The hub shows scrolling news headlines. They are read when you stand still and n
 More of these open up as the story goes on. The most useful early ones are:
 
 - **Dimension Guide:** takes you to battles. Choose a Netherworld, then a stage.
-- **Weapon and armor shops:** buying and selling. You hear prices, and F12 gives an item's full details.
+- **Weapon and armor shops:** buying and selling. You hear prices, and F12 gives an item's full details. After you choose something to buy, the game asks how many: move up or down to change the amount, and you hear the amount and the total price.
 - **Hospital:** heals your team for HL. Visit it after every battle. It also gives prizes for how much you have been healed.
 - **Quest shop:** gives you tasks with rewards. Each quest is read with what it asks for and what you get.
 - **Recruiter:** creates new characters. Each step is read: class, name, talent, stats, colours and the summary. F12 gives the full details of a class.
@@ -232,11 +234,15 @@ Attacks don't happen until you choose Execute or End Turn.
 
 ### Finding your way on the map
 
-Every tile has two numbers. A and D change the first, and W and S change the second. As you move the cursor you hear the tile's numbers and what is on it.
+Every tile has two numbers. A and D change the first, and W and S change the second. As you move the cursor you hear the tile's numbers and what is on it. For a character or enemy you hear the name, then HP, then any ailment such as "poisoned", then which way they face.
 
-- **Z** and **X** jump to your own characters and to enemies.
+- **Z** and **X** jump to your own characters and to enemies, and to their Base Panels. The nearest comes first, counted in tiles from where you started pressing. Move the cursor yourself to start again from there. The keys also work while you choose where to move or throw, or [who to target](#attacking); there, distances count from the character who is acting.
 - **F11** and Shift+F11 go through all units without moving the cursor. **F12** then gives that unit's details.
 - **F10** switches between short and detailed descriptions. The detailed ones add height and full information about whoever is on the tile.
+
+### Poison sea
+
+In some battles the low ground is flooded with poison. Everyone who stands in it at the end of a turn is poisoned, except those who fly. Tiles in it are read with "Poison sea", also while you choose where to move or throw.
 
 ### Moving
 
@@ -246,20 +252,36 @@ After choosing Move, each tile tells you whether you can go there: "Reachable", 
 
 When you choose a target you hear who it is, their HP, the chance to hit, and how much damage to expect. For healing skills you hear how much is healed.
 
+Press **X** to go through the enemies and **Z** to go through your own characters:
+
+- When you use a special skill or item, move, lift or throw, the cursor jumps to them. You then hear the same as when you move there yourself, including whether they are in range.
+- With a normal attack, your target changes to them. Those you can attack come first. After them come the others, with "Can't be attacked from here"; your target then stays as it was.
+- With skills that always start from the character using them, the cursor stays where it is and you only hear who and where they are. Use the direction keys to aim.
+
 Many special skills hit several tiles at once. You hear the shape of the area, how many tiles it covers and who is in it. To check the area tile by tile, use the [Attack Footprint Explorer](#the-attack-footprint-explorer).
 
 ### Lifting and throwing
 
 Your characters can pick up others and throw them. It is an important trick for crossing gaps and covering distance. You hear whether a landing tile is in range, blocked or too high.
 
+Units who carry each other form a tower on one tile. The one at the bottom gives the orders. AccessDood reads a tower with its size, then everyone in it from bottom to top. If you reach one of its members with F11, for example, you hear their place in it, such as "Top of a tower of 7".
+
+Some special skills need a tower of at least three. Their names start with "Tower", and AccessDood adds how many units your tower has. Tower Move and Tower Lift also need a humanoid at the top, not a monster. If a monster there is what blocks them, you hear its name.
+
 ### What happens on the map
 
 You also hear:
 
-- damage, healing and defeats;
+- when the enemy's turn starts, and when it is your turn again;
+- damage, healing and defeats, with who did it and which skill they used, and whether it was a critical hit;
+- attacks that miss;
+- poison damage, and ailments such as poison, sleep or paralysis when they start and end;
+- characters who reach a new level;
 - where enemies move to;
 - how full the Bonus Gauge is, and your rewards at the end. Beating enemies in style fills this gauge, and the more it fills, the more prizes you get;
 - Geo Panel effects on the tiles you visit.
+
+A lot can happen in a row, and pressing a key cuts off what is being read. Press **F1** to hear everything since your last Execute or End Turn again, including the enemy's turn. Press **Shift+F1** to go back one result at a time, starting with the latest.
 
 ## The Attack Footprint Explorer
 

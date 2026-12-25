@@ -1418,11 +1418,11 @@ pub(crate) fn poll_status_page_detail_hotkeys(frame: u64) {
         if read_i32(root.saturating_add(STATUS_PAGE_TAB_OFFSET)) != Some(0) {
             return;
         }
-        let section = if (GetAsyncKeyState(VK_F1) & 1) != 0 {
+        let section = if function_key_pressed(VK_F1) {
             StatusPageDetailSection::Stats
-        } else if (GetAsyncKeyState(VK_F2) & 1) != 0 {
+        } else if function_key_pressed(VK_F2) {
             StatusPageDetailSection::Resistances
-        } else if (GetAsyncKeyState(VK_F3) & 1) != 0 {
+        } else if function_key_pressed(VK_F3) {
             StatusPageDetailSection::Mastery
         } else {
             return;

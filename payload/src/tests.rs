@@ -2978,6 +2978,7 @@ fn battle_test_unit(slot: usize, faction: u8, tile_x: i32, tile_y: i32) -> Battl
         current_sp: 5,
         max_sp: 5,
         revenge_gauge: i16::MIN,
+        conditions: 0,
     }
 }
 
@@ -3010,6 +3011,8 @@ fn battle_result_sample_at(
         max_hp,
         current_sp: 5,
         max_sp: 5,
+        level: 1,
+        conditions: 0,
         tile_x,
         tile_y,
     }
@@ -3402,7 +3405,7 @@ fn battle_result_speech_debounces_and_aggregates_hp_changes() {
     assert_eq!(events[0].start_hp, 24);
     assert_eq!(events[0].current_hp, 16);
     assert_eq!(
-        format_battle_hp_result(&events[0]).as_deref(),
+        format_battle_result(&events[0], &BattleHitSource::default()).as_deref(),
         Some("Enemy Haru took 8 damage. HP 16 of 24.")
     );
 }
@@ -3427,7 +3430,7 @@ fn battle_result_speech_announces_sp_spending_after_it_settles() {
     );
     assert_eq!(events.len(), 1);
     assert_eq!(
-        format_battle_hp_result(&events[0]).as_deref(),
+        format_battle_result(&events[0], &BattleHitSource::default()).as_deref(),
         Some("Ally Killia used 3 SP. SP 2 of 5.")
     );
 }
@@ -3459,10 +3462,8 @@ fn battle_result_speech_reports_overload_capacity_changes_without_fake_recovery(
     assert_eq!(events[0].start_max_hp, 352);
     assert_eq!(events[0].start_max_sp, 51);
     assert_eq!(
-        format_battle_hp_result(&events[0]).as_deref(),
-        Some(
-            "Ally Red Magnus's HP changed from 80 of 352 to 704 of 704. Ally Red Magnus's SP changed from 23 of 51 to 102 of 102."
-        )
+        format_battle_result(&events[0], &BattleHitSource::default()).as_deref(),
+        Some("Ally Red Magnus: HP 704 of 704, SP 102 of 102. Maximum HP was 352.")
     );
 }
 
@@ -3484,8 +3485,8 @@ fn battle_result_speech_detects_a_maximum_change_without_a_current_value_change(
 
     assert_eq!(events.len(), 1);
     assert_eq!(
-        format_battle_hp_result(&events[0]).as_deref(),
-        Some("Ally Killia's HP changed from 70 of 70 to 70 of 140.")
+        format_battle_result(&events[0], &BattleHitSource::default()).as_deref(),
+        Some("Ally Killia: HP 70 of 140, SP 5 of 5. Maximum HP was 70.")
     );
 }
 
@@ -3508,8 +3509,8 @@ fn battle_result_speech_keeps_zero_hp_until_its_unit_settles() {
     );
     assert_eq!(events.len(), 1);
     assert_eq!(
-        format_battle_hp_result(&events[0]).as_deref(),
-        Some("Enemy Haru took 16 damage and was defeated.")
+        format_battle_result(&events[0], &BattleHitSource::default()).as_deref(),
+        Some("Enemy Haru defeated. 16 damage.")
     );
 }
 
@@ -3694,6 +3695,39 @@ fn battle_unit_cycle_prefers_hovered_and_wraps() {
 }
 
 #[test]
+fn target_cycle_moves_the_cursor_only_where_it_is_free() {
+    for kind in [
+        BATTLE_MOVE_TARGET_MANAGER_KIND,
+        BATTLE_LIFT_TARGET_MANAGER_KIND,
+        BATTLE_THROW_TARGET_MANAGER_KIND,
+    ] {
+        assert_eq!(
+            target_cycle_mode(kind, None),
+            Some(TargetCycleMode::MoveCursor)
+        );
+    }
+    let skill = |range| target_cycle_mode(BATTLE_SKILL_TARGET_MANAGER_KIND, range);
+    assert_eq!(skill(Some(3)), Some(TargetCycleMode::MoveCursor));
+    assert_eq!(skill(Some(0)), Some(TargetCycleMode::ReadOnly));
+    assert_eq!(skill(None), Some(TargetCycleMode::ReadOnly));
+    assert_eq!(
+        target_cycle_mode(BATTLE_ACTION_TARGET_MANAGER_KIND, Some(3)),
+        Some(TargetCycleMode::SelectTarget)
+    );
+    assert_eq!(
+        target_cycle_mode(BATTLE_FREE_MAP_MANAGER_KIND, None),
+        Some(TargetCycleMode::FreeMap)
+    );
+    for kind in [
+        BATTLE_COMMAND_MANAGER_KIND,
+        BATTLE_DEPLOY_MANAGER_KIND,
+        BATTLE_SKILL_LIST_MANAGER_KIND,
+    ] {
+        assert_eq!(target_cycle_mode(kind, Some(3)), None);
+    }
+}
+
+#[test]
 fn attack_target_slot_resolves_the_target_actors_tile() {
     let units = vec![
         battle_test_unit(0, 1, 7, 5),
@@ -3719,198 +3753,6 @@ fn attack_target_slot_resolves_the_target_actors_tile() {
         None
     );
     assert_eq!(battle_unit_slots_at_tile(&units, 9, 4), vec![3]);
-}
-
-#[test]
-fn map_unit_cycle_requires_the_active_ally_at_the_exact_cursor_destination() {
-    let mut defeated_ally = battle_test_unit(13, 0, 7, 1);
-    defeated_ally.current_hp = 0;
-    let all_units = vec![
-        battle_test_unit(10, 2, 7, 1),
-        battle_test_unit(11, 0, 7, 1),
-        battle_test_unit(12, 1, 7, 1),
-        defeated_ally,
-    ];
-    let units = battle_unit_cycle_roster(&all_units, BattleUnitCycleKind::Ally);
-    assert_eq!(
-        units.iter().map(|unit| unit.slot).collect::<Vec<_>>(),
-        vec![11]
-    );
-
-    assert_eq!(battle_unit_cycle_index(&units, 10), None);
-    assert_eq!(battle_unit_cycle_index(&units, 12), None);
-    assert_eq!(battle_unit_cycle_index(&units, 11), Some(0));
-    assert_eq!(battle_unit_cycle_index(&units, 13), None);
-    assert_eq!(battle_unit_cycle_index(&units, -1), None);
-    assert_eq!(
-        battle_unit_cycle_selection_at_cursor(
-            &units,
-            BattleUnitCycleKind::Ally,
-            11,
-            -1,
-            units[0].world_bits[0],
-            units[0].world_bits[2],
-            false,
-        ),
-        Some(BattleUnitCycleSelection::Unit(11))
-    );
-    assert_eq!(
-        battle_unit_cycle_selection_at_cursor(
-            &units,
-            BattleUnitCycleKind::Ally,
-            11,
-            -1,
-            (90.0f32).to_bits(),
-            (90.0f32).to_bits(),
-            false,
-        ),
-        None
-    );
-}
-
-#[test]
-fn map_enemy_cycle_requires_the_previous_enemy_at_the_exact_cursor_destination() {
-    let mut defeated_enemy = battle_test_unit(14, 1, 7, 1);
-    defeated_enemy.current_hp = 0;
-    let all_units = vec![
-        battle_test_unit(10, 2, 7, 1),
-        battle_test_unit(11, 0, 7, 1),
-        battle_test_unit(12, 1, 7, 1),
-        battle_test_unit(13, 1, 8, 1),
-        defeated_enemy,
-    ];
-    let units = battle_unit_cycle_roster(&all_units, BattleUnitCycleKind::Enemy);
-    assert_eq!(
-        units.iter().map(|unit| unit.slot).collect::<Vec<_>>(),
-        vec![12, 13]
-    );
-
-    assert_eq!(battle_unit_cycle_index(&units, 10), None);
-    assert_eq!(battle_unit_cycle_index(&units, 11), None);
-    assert_eq!(battle_unit_cycle_index(&units, 12), Some(0));
-    assert_eq!(battle_unit_cycle_index(&units, 13), Some(1));
-    assert_eq!(battle_unit_cycle_index(&units, 14), None);
-    assert_eq!(battle_unit_cycle_index(&units, -1), None);
-    assert_eq!(
-        battle_unit_cycle_selection_at_cursor(
-            &units,
-            BattleUnitCycleKind::Enemy,
-            11,
-            13,
-            units[1].world_bits[0],
-            units[1].world_bits[2],
-            false,
-        ),
-        Some(BattleUnitCycleSelection::Unit(13))
-    );
-    assert_eq!(
-        battle_unit_cycle_selection_at_cursor(
-            &units,
-            BattleUnitCycleKind::Enemy,
-            11,
-            12,
-            units[1].world_bits[0],
-            units[1].world_bits[2],
-            false,
-        ),
-        None
-    );
-}
-
-#[test]
-fn map_unit_cycle_restarts_settling_when_an_animation_waypoint_changes() {
-    let mut request = BattleUnitCycleSpeechRequest {
-        manager: 0x20000,
-        origin_x: 4,
-        origin_y: 5,
-        origin_active_unit: 11,
-        origin_previous_unit: 12,
-        requested_frame: 10,
-        latest_requested_frame: 10,
-        expires_frame: 40,
-        press_count: 1,
-        candidate: None,
-    };
-    let destination = BattleUnitCycleCandidate {
-        selection: BattleUnitCycleSelection::Unit(13),
-        cursor_x: 8,
-        cursor_y: 1,
-        cursor_world_x_bits: (102.0f32).to_bits(),
-        cursor_world_y_bits: (18.0f32).to_bits(),
-        first_observed_frame: 0,
-    };
-    let first = observe_battle_unit_cycle_candidate(&mut request, Some(destination), 12).unwrap();
-    assert_eq!(first.first_observed_frame, 12);
-    assert!(!battle_unit_cycle_candidate_ready(
-        &request,
-        BattleUnitCycleKind::Enemy,
-        &first,
-        13,
-        false,
-    ));
-
-    let waypoint = BattleUnitCycleCandidate {
-        cursor_world_x_bits: (100.0f32).to_bits(),
-        ..destination
-    };
-    let restarted = observe_battle_unit_cycle_candidate(&mut request, Some(waypoint), 13).unwrap();
-    assert_eq!(restarted.first_observed_frame, 13);
-    let stable = observe_battle_unit_cycle_candidate(&mut request, Some(waypoint), 15).unwrap();
-    assert!(battle_unit_cycle_candidate_ready(
-        &request,
-        BattleUnitCycleKind::Enemy,
-        &stable,
-        15,
-        false,
-    ));
-}
-
-#[test]
-fn map_unit_cycle_coalesces_rapid_presses_and_starts_settling_on_the_second_frame() {
-    let first = BattleUnitCycleSpeechRequest {
-        manager: 0x20000,
-        origin_x: 4,
-        origin_y: 5,
-        origin_active_unit: 11,
-        origin_previous_unit: 12,
-        requested_frame: 10,
-        latest_requested_frame: 10,
-        expires_frame: 40,
-        press_count: 1,
-        candidate: Some(BattleUnitCycleCandidate {
-            selection: BattleUnitCycleSelection::Unit(11),
-            cursor_x: 4,
-            cursor_y: 5,
-            cursor_world_x_bits: 1,
-            cursor_world_y_bits: 2,
-            first_observed_frame: 10,
-        }),
-    };
-    let next = BattleUnitCycleSpeechRequest {
-        manager: 0x20000,
-        origin_x: 7,
-        origin_y: 8,
-        origin_active_unit: 13,
-        origin_previous_unit: 14,
-        requested_frame: 12,
-        latest_requested_frame: 12,
-        expires_frame: 42,
-        press_count: 1,
-        candidate: None,
-    };
-
-    let combined = coalesce_battle_unit_cycle_request(Some(first), next);
-    assert_eq!(combined.requested_frame, 10);
-    assert_eq!(combined.latest_requested_frame, 12);
-    assert_eq!(combined.expires_frame, 42);
-    assert_eq!(combined.press_count, 2);
-    assert_eq!((combined.origin_x, combined.origin_y), (7, 8));
-    assert_eq!(combined.origin_active_unit, 13);
-    assert_eq!(combined.origin_previous_unit, 14);
-    assert_eq!(combined.candidate, None);
-    assert!(!battle_unit_cycle_ready_to_resolve(&combined, 12));
-    assert!(!battle_unit_cycle_ready_to_resolve(&combined, 13));
-    assert!(battle_unit_cycle_ready_to_resolve(&combined, 14));
 }
 
 #[test]
@@ -4050,12 +3892,10 @@ fn battle_unit_detail_contains_proven_query_fields() {
             "Seraphina",
             Some("Gorgeous Overlord"),
             None,
-            3,
-            8,
             true,
             true,
         ),
-        "Ally Seraphina, 3 of 8. Active unit. Class Gorgeous Overlord. Level 12. Tile 7, 4. Facing toward increasing X. HP 25 of 30. SP 9 of 15. Revenge Gauge 74 percent."
+        "Ally Seraphina. Tile 7, 4. HP 25 of 30. Active unit. Class Gorgeous Overlord. Level 12. Facing toward increasing X. SP 9 of 15. Revenge Gauge 74 percent."
     );
 }
 
@@ -4137,12 +3977,10 @@ fn detailed_enemy_query_exposes_grid_relative_facing() {
             "Rabbit Fighter",
             Some("Fight Mistress"),
             None,
-            2,
-            5,
             false,
             true,
         ),
-        "Enemy Rabbit Fighter, 2 of 5. Class Fight Mistress. Level 1. Tile 8, 5. Facing toward decreasing X. HP 10 of 10. SP 5 of 5."
+        "Enemy Rabbit Fighter. Tile 8, 5. HP 10 of 10. Class Fight Mistress. Level 1. Facing toward decreasing X. SP 5 of 5."
     );
 }
 
@@ -4157,12 +3995,10 @@ fn concise_unit_cycle_query_exposes_grid_relative_facing() {
             "Rabbit Fighter",
             Some("Fight Mistress"),
             None,
-            2,
-            5,
             false,
             false,
         ),
-        "Enemy Rabbit Fighter, 2 of 5. Tile 8, 5. Facing toward decreasing X."
+        "Enemy Rabbit Fighter. Tile 8, 5. HP 10 of 10. Facing toward decreasing X."
     );
 }
 
@@ -4226,12 +4062,10 @@ fn battle_unit_query_includes_geo_symbol_effect() {
             "Green Geo Symbol",
             None,
             Some("Enemy Boost"),
-            1,
-            7,
             false,
             false,
         ),
-        "Map object Green Geo Symbol, 1 of 7. Effect: Enemy Boost. Tile 6, 4."
+        "Map object Green Geo Symbol. Tile 6, 4. Effect: Enemy Boost."
     );
 }
 
@@ -4417,36 +4251,27 @@ fn automatic_battle_cursor_speech_gates_free_map_on_manual_input() {
 #[test]
 fn command_return_and_idle_entry_restore_free_map_cursor_origins() {
     assert_eq!(
-        battle_free_map_cursor_baseline_source(BATTLE_COMMAND_MANAGER_KIND, false, false, false,),
+        battle_free_map_cursor_baseline_source(BATTLE_COMMAND_MANAGER_KIND, false, false),
         Some("command")
     );
     assert_eq!(
-        battle_free_map_cursor_baseline_source(BATTLE_COMMAND_MANAGER_KIND, true, true, true,),
+        battle_free_map_cursor_baseline_source(BATTLE_COMMAND_MANAGER_KIND, true, true),
         Some("command")
     );
     assert_eq!(
-        battle_free_map_cursor_baseline_source(BATTLE_FREE_MAP_MANAGER_KIND, false, false, false,),
+        battle_free_map_cursor_baseline_source(BATTLE_FREE_MAP_MANAGER_KIND, false, false),
         Some("idle_entry")
     );
     assert_eq!(
-        battle_free_map_cursor_baseline_source(BATTLE_FREE_MAP_MANAGER_KIND, false, true, false,),
+        battle_free_map_cursor_baseline_source(BATTLE_FREE_MAP_MANAGER_KIND, false, true),
         None
     );
     assert_eq!(
-        battle_free_map_cursor_baseline_source(BATTLE_FREE_MAP_MANAGER_KIND, false, false, true,),
+        battle_free_map_cursor_baseline_source(BATTLE_FREE_MAP_MANAGER_KIND, true, false),
         None
     );
     assert_eq!(
-        battle_free_map_cursor_baseline_source(BATTLE_FREE_MAP_MANAGER_KIND, true, false, false,),
-        None
-    );
-    assert_eq!(
-        battle_free_map_cursor_baseline_source(
-            BATTLE_MOVE_TARGET_MANAGER_KIND,
-            false,
-            false,
-            false,
-        ),
+        battle_free_map_cursor_baseline_source(BATTLE_MOVE_TARGET_MANAGER_KIND, false, false),
         None
     );
 }
@@ -4568,25 +4393,24 @@ fn battle_cursor_change_separates_mode_tile_and_late_status_speech() {
     );
 
     let mut state = BattleCursorSpeechState::default();
+    let spoken = (100..120)
+        .filter_map(|frame| {
+            let current = match frame {
+                100..=106 => &initial,
+                107..=108 => &moved,
+                _ => &settled,
+            };
+            update_battle_cursor_speech_state(&mut state, frame, current)
+                .map(|change| (frame, change))
+        })
+        .collect::<Vec<_>>();
+    // The tile and its late status are read once, together.
     assert_eq!(
-        update_battle_cursor_speech_state(&mut state, 100, &initial),
-        Some((true, true, false, true))
-    );
-    assert_eq!(
-        update_battle_cursor_speech_state(&mut state, 101, &initial),
-        None
-    );
-    assert_eq!(
-        update_battle_cursor_speech_state(&mut state, 102, &moved),
-        Some((false, true, false, true))
-    );
-    assert_eq!(
-        update_battle_cursor_speech_state(&mut state, 103, &settled),
-        None
-    );
-    assert_eq!(
-        update_battle_cursor_speech_state(&mut state, 104, &settled),
-        Some((false, false, false, true))
+        spoken,
+        [
+            (103, (true, true, false, true)),
+            (112, (false, true, false, true))
+        ]
     );
 }
 
@@ -4625,7 +4449,7 @@ fn tile_unit_detail_tracks_the_selected_exploration_mode() {
             None,
             BattleUnitNarrationDetail::Concise,
         ),
-        "Enemy Patrick, facing toward increasing Y."
+        "Enemy Patrick, HP 25 of 30, facing toward increasing Y."
     );
     assert_eq!(
         format_battle_cursor_unit_description(
@@ -4645,8 +4469,171 @@ fn tile_unit_detail_tracks_the_selected_exploration_mode() {
             None,
             BattleUnitNarrationDetail::Full,
         ),
-        "Enemy Patrick, Fighter, level 12, facing toward increasing Y, HP 25 of 30, SP 9 of 15, Revenge Gauge 74 percent."
+        "Enemy Patrick, HP 25 of 30, Fighter, level 12, facing toward increasing Y, SP 9 of 15, Revenge Gauge 74 percent."
     );
+}
+
+fn stack_battle_tower(units: &mut [BattleUnitProbe]) {
+    let slots = units.iter().map(|unit| unit.slot).collect::<Vec<_>>();
+    for (index, unit) in units.iter_mut().enumerate() {
+        let below = if index == 0 { 0xFFFF } else { slots[index - 1] };
+        let above = slots.get(index + 1).copied().unwrap_or(0xFFFF);
+        unit.flag_block[1] = (below as u64) << 48;
+        unit.flag_block[2] = ((unit.slot as u64) << 32) | above as u64;
+    }
+}
+
+#[test]
+fn target_cycle_goes_nearest_first_from_where_the_round_started() {
+    let mut defeated = battle_test_unit(5, 1, 5, 5);
+    defeated.current_hp = 0;
+    let units = vec![
+        battle_test_unit(1, 1, 9, 9),
+        battle_test_unit(2, 1, 6, 5),
+        battle_test_unit(3, 1, 2, 5),
+        battle_test_unit(4, 0, 5, 6),
+        defeated,
+    ];
+    let ids = |mode, attackable: &[i32]| {
+        target_cycle_stops(
+            &units,
+            &[(30.0, 30.0)],
+            BattleUnitCycleKind::Enemy,
+            mode,
+            (5, 5),
+            attackable,
+        )
+        .iter()
+        .map(|stop| stop.id)
+        .collect::<Vec<_>>()
+    };
+    use CycleStopId::{Panel, Unit};
+    assert_eq!(
+        ids(TargetCycleMode::FreeMap, &[]),
+        vec![Unit(2), Unit(3), Panel(2, 2), Unit(1)]
+    );
+    // Whoever can be attacked comes before the rest, however far away.
+    assert_eq!(
+        ids(TargetCycleMode::SelectTarget, &[1, 3]),
+        vec![Unit(3), Unit(1), Unit(2)]
+    );
+}
+
+#[test]
+fn target_cycle_counts_a_tile_once_where_the_cursor_jumps() {
+    let units = vec![battle_test_unit(1, 0, 7, 1), battle_test_unit(2, 0, 7, 1)];
+    let count = |mode| {
+        target_cycle_stops(
+            &units,
+            &[(90.0, 18.0)],
+            BattleUnitCycleKind::Ally,
+            mode,
+            (0, 0),
+            &[],
+        )
+        .len()
+    };
+    assert_eq!(count(TargetCycleMode::MoveCursor), 1);
+    assert_eq!(count(TargetCycleMode::ReadOnly), 2);
+}
+
+#[test]
+fn target_cycle_continues_after_the_current_stop_and_wraps() {
+    let stops = [1, 3, 9].map(|slot| CycleStop {
+        id: CycleStopId::Unit(slot),
+        tile: (slot as i32, 1),
+        world: (6.0, 6.0),
+    });
+    let next = |slot: Option<usize>| next_target_cycle_index(&stops, slot.map(CycleStopId::Unit));
+    assert_eq!(next(None), Some(0));
+    assert_eq!(next(Some(1)), Some(1));
+    assert_eq!(next(Some(9)), Some(0));
+    // The last unit is gone.
+    assert_eq!(next(Some(4)), Some(0));
+    assert_eq!(next_target_cycle_index(&[], None), None);
+}
+
+#[test]
+fn attack_target_rows_scroll_only_as_far_as_needed() {
+    assert_eq!(attack_target_row(2, 4, 0), (2, 0));
+    assert_eq!(attack_target_row(6, 10, 0), (6, 0));
+    assert_eq!(attack_target_row(8, 10, 0), (6, 2));
+    assert_eq!(attack_target_row(1, 10, 3), (0, 1));
+    assert_eq!(attack_target_row(9, 10, 3), (6, 3));
+    assert_eq!(attack_target_row(0, 1, 5), (0, 0));
+}
+
+#[test]
+fn towers_are_found_from_any_member_and_read_bottom_to_top() {
+    let mut units = vec![
+        battle_test_unit(20, 0, 2, 9),
+        battle_test_unit(17, 0, 2, 9),
+        battle_test_unit(18, 0, 2, 9),
+    ];
+    stack_battle_tower(&mut units);
+    units.push(battle_test_unit(0, 0, 4, 8));
+    for slot in [17, 18, 20] {
+        assert_eq!(battle_tower_with(&units, slot), vec![20, 17, 18]);
+    }
+    assert!(battle_tower_with(&units, 0).is_empty());
+    assert_eq!(battle_unit_slots_at_tile(&units, 2, 9), vec![20, 17, 18]);
+    let position = |slot| format_battle_tower_position(&units, slot);
+    assert_eq!(position(20).as_deref(), Some("Bottom of a tower of 3."));
+    assert_eq!(
+        position(17).as_deref(),
+        Some("Number 2 from the bottom in a tower of 3.")
+    );
+    assert_eq!(position(18).as_deref(), Some("Top of a tower of 3."));
+    assert_eq!(position(0), None);
+    let stops = target_cycle_stops(
+        &units,
+        &[],
+        BattleUnitCycleKind::Ally,
+        TargetCycleMode::MoveCursor,
+        (2, 9),
+        &[],
+    );
+    assert_eq!(
+        stops.iter().map(|stop| stop.id).collect::<Vec<_>>(),
+        vec![CycleStopId::Unit(20), CycleStopId::Unit(0)]
+    );
+}
+
+#[test]
+fn tower_links_that_form_a_loop_end() {
+    let mut units = vec![battle_test_unit(1, 0, 2, 9), battle_test_unit(2, 0, 2, 9)];
+    stack_battle_tower(&mut units);
+    units[0].flag_block[1] = 2u64 << 48;
+    units[1].flag_block[2] = (2u64 << 32) | 1;
+    assert_eq!(battle_tower_with(&units, 1).len(), 2);
+}
+
+#[test]
+fn tower_skills_say_how_tall_the_tower_is_and_what_blocks_them() {
+    let note = |skill, unavailable, size, monster| {
+        format_battle_tower_skill_note(skill, unavailable, size, "Geese", monster)
+    };
+    assert_eq!(
+        note(955, true, 8, true).as_deref(),
+        Some(
+            "This tower has 8 units. Geese, at the top, is a monster. This skill needs a humanoid there."
+        )
+    );
+    assert_eq!(
+        note(957, false, 8, true).as_deref(),
+        Some("This tower has 8 units.")
+    );
+    assert_eq!(
+        note(956, true, 2, true).as_deref(),
+        Some("This tower has 2 units.")
+    );
+    assert_eq!(note(201, true, 8, true), None);
+    assert_eq!(note(955, true, 1, true), None);
+    let mut unit = battle_test_unit(24, 0, 4, 8);
+    unit.flag_block[0] = 0x0101_0000_0001_0000;
+    assert!(battle_unit_is_monster(&unit));
+    unit.flag_block[0] = 0x0101_0000_0000_005A;
+    assert!(!battle_unit_is_monster(&unit));
 }
 
 #[test]
@@ -4773,7 +4760,7 @@ fn deploy_unit_description_exposes_selection_and_availability() {
             24,
             24,
         ),
-        "Ally Killia, 2 of 5. Unavailable. Class Wanderer. Level 3. HP 70 of 70. SP 24 of 24."
+        "Ally Killia. Unavailable. Class Wanderer. Level 3. HP 70 of 70. SP 24 of 24. 2 of 5."
     );
 }
 
@@ -6948,4 +6935,40 @@ fn hub_chests_are_recognised_and_cycled_one_by_one() {
         cycled_hub_interactable_index(&chests, Some(&chests[1]), -1),
         Some(0)
     );
+}
+
+#[test]
+fn shop_prompt_reads_amount_total_and_missing_funds() {
+    let buy = |amount, total| ShopPrompt::Buy {
+        item: 0x10000,
+        amount,
+        total,
+        funds: Some(1065),
+    };
+    assert_eq!(
+        format_shop_prompt(None, &buy(1, 470)),
+        "How many? 1, 470 HL. You have 1065 HL."
+    );
+    assert_eq!(
+        format_shop_prompt(Some(&buy(1, 470)), &buy(2, 940)),
+        "2, 940 HL."
+    );
+    assert_eq!(
+        format_shop_prompt(Some(&buy(2, 940)), &buy(3, 1410)),
+        "3, 1410 HL, not enough HL."
+    );
+    let sell = ShopPrompt::SellMarked {
+        count: 2,
+        total: 88,
+    };
+    assert_eq!(format_shop_prompt(None, &sell), "Sell 2 items for 88 HL?");
+}
+
+#[test]
+fn function_key_press_survives_another_program_using_up_the_tap_bit() {
+    assert!(function_key_edge(false, 0x8001));
+    assert!(function_key_edge(false, 0x8000));
+    assert!(function_key_edge(false, 0x0001));
+    assert!(!function_key_edge(true, 0x8001));
+    assert!(!function_key_edge(false, 0));
 }

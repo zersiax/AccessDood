@@ -1339,9 +1339,10 @@ pub(crate) unsafe fn compact_control_selected_item(
 
 pub(crate) unsafe fn current_context_detail(
     module: usize,
-    _frame: u64,
+    frame: u64,
 ) -> Option<ContextDetailAnnouncement> {
-    battle_item_context_detail(module)
+    items_screen_context_detail(module, frame)
+        .or_else(|| battle_item_context_detail(module))
         .or_else(|| battle_bonus_list_context_detail(module))
         .or_else(|| recruiter_class_context_detail(module))
         .or_else(|| shop_item_context_detail(module))

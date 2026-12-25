@@ -501,6 +501,11 @@ pub(crate) unsafe fn read_battle_unit_probes_uncached(base: usize) -> Vec<Battle
             } else {
                 i16::MIN
             },
+            conditions: if character_readable {
+                read_battle_conditions(base, character)
+            } else {
+                0
+            },
         });
     }
     units

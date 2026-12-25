@@ -751,7 +751,7 @@ pub(crate) unsafe fn poll_battle_skill_speech(frame: u64) {
     if help.trim_end().ends_with(':') {
         return;
     }
-    let Some(message) =
+    let Some(mut message) =
         format_battle_skill_selection(&name, &help, selected, count, cost, current_sp, unavailable)
     else {
         return;
@@ -786,6 +786,11 @@ pub(crate) unsafe fn poll_battle_skill_speech(frame: u64) {
         return;
     }
 
+    let skill_id = read_i32(skill_record).unwrap_or(i32::MIN);
+    if let Some(note) = battle_tower_skill_note(base, manager, active_unit, skill_id, unavailable) {
+        message.push(' ');
+        message.push_str(&note);
+    }
     let spoken = speak(&message, true);
     log_line(&format!(
         "battle_skill_speak frame={} manager=0x{:X} controller=0x{:X} active_unit={} selected={} count={} skill_record=0x{:X} skill_id={} variant={} unavailable={} cost={} current_sp={} name={:?} help={:?} speech={} message={:?}",
@@ -796,7 +801,7 @@ pub(crate) unsafe fn poll_battle_skill_speech(frame: u64) {
         selected,
         count,
         skill_record,
-        read_i32(skill_record).unwrap_or(i32::MIN),
+        skill_id,
         variant,
         unavailable,
         cost,

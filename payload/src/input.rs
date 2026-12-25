@@ -68,6 +68,26 @@ pub(crate) fn input_edges_from_async_state(
     )
 }
 
+static FUNCTION_KEYS_DOWN: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a function key was pressed since the previous check. The "pressed
+/// since last call" bit is shared with every other program and may already be
+/// used up, so the held state decides, and that bit only catches quick taps.
+pub(crate) fn function_key_edge(was_down: bool, state: u16) -> bool {
+    !was_down && (state & 0x8001) != 0
+}
+
+pub(crate) fn function_key_pressed(vk: i32) -> bool {
+    let bit = 1u64 << (vk & 0x3F);
+    let state = unsafe { GetAsyncKeyState(vk) } as u16;
+    let previous = if (state & 0x8000) != 0 {
+        FUNCTION_KEYS_DOWN.fetch_or(bit, Ordering::SeqCst)
+    } else {
+        FUNCTION_KEYS_DOWN.fetch_and(!bit, Ordering::SeqCst)
+    };
+    function_key_edge((previous & bit) != 0, state) && unsafe { game_has_focus() }
+}
+
 pub(crate) fn poll_input_edges(frame: u64, f12_down: bool) {
     let mut new_mask = 0u64;
     let mut pressed_since_last_mask = 0u64;
@@ -100,10 +120,7 @@ pub(crate) fn poll_input_edges(frame: u64, f12_down: bool) {
         arm_menu_control_navigation_hold(frame);
     }
     if battle_direction_input_is_down(pressed) {
-        // Manual exploration supersedes an unfinished animated Z/X jump. Do
-        // not let a late cycle result interrupt the requested coordinate.
-        reset_battle_unit_cycle_speech(BattleUnitCycleKind::Ally);
-        reset_battle_unit_cycle_speech(BattleUnitCycleKind::Enemy);
+        cancel_battle_target_cycle();
         unsafe {
             arm_battle_map_direction_speech(frame);
         }
@@ -169,7 +186,7 @@ pub(crate) fn poll_input_edges(frame: u64, f12_down: bool) {
                 _ => None,
             } {
                 unsafe {
-                    arm_battle_unit_cycle_speech(frame, kind);
+                    cycle_battle_target(frame, kind);
                 }
             }
             if diagnostic_trace
