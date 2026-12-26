@@ -169,9 +169,57 @@ pub(crate) unsafe fn read_i64(address: usize) -> Option<i64> {
     Some(ptr::read_unaligned(address as *const i64))
 }
 
+const PAGE_SIZE: usize = 0x1000;
+
+/// One page as Windows reports it: its address and a set of flags.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct WorkingSetPage {
+    address: usize,
+    flags: usize,
+}
+
+/// Whether every page of the range is in memory and readable. `false` only
+/// means that this quick check cannot tell.
+///
+/// `VirtualQuery` walks to the end of the memory block to find its size, which
+/// takes milliseconds in a large block that is in use. This looks at the
+/// wanted pages only.
+pub(crate) unsafe fn is_resident_range(address: usize, len: usize) -> bool {
+    const MAX_PAGES: usize = 256;
+    let Some(last) = address.checked_add(len.saturating_sub(1)) else {
+        return false;
+    };
+    let first_page = address / PAGE_SIZE;
+    let count = last / PAGE_SIZE - first_page + 1;
+    if count > MAX_PAGES {
+        return false;
+    }
+    let mut pages = [WorkingSetPage {
+        address: 0,
+        flags: 0,
+    }; MAX_PAGES];
+    let pages = &mut pages[..count];
+    for (index, page) in pages.iter_mut().enumerate() {
+        page.address = (first_page + index) * PAGE_SIZE;
+    }
+    K32QueryWorkingSetEx(
+        GetCurrentProcess(),
+        pages.as_mut_ptr(),
+        std::mem::size_of_val(pages) as Dword,
+    ) != 0
+        && pages.iter().all(|page| {
+            let protection = (page.flags >> 4) as Dword & 0x7FF;
+            page.flags & 1 != 0 && protection != 0 && protection & (PAGE_NOACCESS | PAGE_GUARD) == 0
+        })
+}
+
 pub(crate) unsafe fn readable_prefix_len(address: usize, max_len: usize) -> usize {
     if address < 0x10000 || max_len == 0 {
         return 0;
+    }
+    if is_resident_range(address, max_len) {
+        return max_len;
     }
 
     let mut mbi = MemoryBasicInformation {

@@ -175,7 +175,7 @@ This is the quickest way, and a good one to start with. Treasure chests can't be
 
 If you stop along the way, you are told once what to do from there. If you walk a little too far, you hear "Not quite there" and which key to tap. Press G again to end the guidance.
 
-Turning the camera with Q or E changes which way the keys take you. The mod notices this once you have walked a little.
+Turning the camera with Q or E changes which way the keys take you. The mod follows the camera: it always names the keys that are right for where the camera points now, and if you turn it while being guided, it says "Camera turned" and gives you the way again.
 
 ### Explore on your own
 
@@ -264,7 +264,7 @@ Many special skills hit several tiles at once. You hear the shape of the area, h
 
 Your characters can pick up others and throw them. It is an important trick for crossing gaps and covering distance. You hear whether a landing tile is in range, blocked or too high.
 
-Units who carry each other form a tower on one tile. The one at the bottom gives the orders. AccessDood reads a tower with its size, then everyone in it from bottom to top. If you reach one of its members with F11, for example, you hear their place in it, such as "Top of a tower of 7".
+Units who carry each other form a tower on one tile. When you choose where to move, "Forms a tower" means your unit can move onto the unit there. The one at the bottom gives the orders. AccessDood reads a tower with its size, then everyone in it from bottom to top. If you reach one of its members with F11, for example, you hear their place in it, such as "Top of a tower of 7".
 
 Some special skills need a tower of at least three. Their names start with "Tower", and AccessDood adds how many units your tower has. Tower Move and Tower Lift also need a humanoid at the top, not a monster. If a monster there is what blocks them, you hear its name.
 

@@ -79,6 +79,8 @@ pub(crate) const BATTLE_SKILL_RESOLVED_TARGET_ROWS_OFFSET: usize = 0x13D8;
 pub(crate) const BATTLE_SKILL_RESOLVED_TARGET_ROW_STRIDE: usize = 0x260;
 
 pub(crate) const BATTLE_SKILL_RESOLVED_TARGET_COUNT_OFFSET: usize = 0x273D8;
+const BATTLE_SKILL_TARGET_REASONS_OFFSET: usize = 0x08;
+const BATTLE_SKILL_TARGET_RECORD_PTR_OFFSET: usize = 0x9008;
 
 pub(crate) const BATTLE_SKILL_RESOLVED_TARGET_CAPACITY: usize = 256;
 
@@ -943,6 +945,69 @@ pub(crate) unsafe fn battle_skill_resolved_target_slots(manager: usize) -> Optio
     slots.sort_unstable();
     slots.dedup();
     Some(slots)
+}
+
+/// What the game currently makes of the tile a skill is aimed at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BattleSkillAim {
+    /// ID of the game's own message about it.
+    Message(u32),
+    /// The skill works here although nobody is targeted.
+    Accepted,
+    /// Nothing to add to the units that are targeted.
+    Quiet,
+}
+
+/// Skills that act on a tile or on the user, so they need nobody there.
+fn battle_skill_needs_no_target(skill_id: i32) -> bool {
+    matches!(
+        skill_id,
+        920 | 955 | 957 | 959 | 1901 | 1906 | 11091..=11095
+    )
+}
+
+/// The status text on screen is only replaced by the next message, so it still
+/// says "Out of range" after moving to a tile that is fine. The reasons behind
+/// it are always current.
+pub(crate) fn battle_skill_aim(reasons: u32, targets: usize, skill_id: i32) -> BattleSkillAim {
+    /// Messages for the lowest thirteen reasons, which only count while nobody
+    /// is targeted.
+    const FAILURES: [u32; 13] = [
+        0x2E98, 0x2E99, 0x2E9A, 0x2E9B, 0x2E9C, 0x2E9D, 0x2E9E, 0x2E9F, 0x2EA0, 0x2EA2, 0x2EA1,
+        0x2EA2, 0x2EA4,
+    ];
+    if targets == 0 {
+        if let Some(message) = FAILURES.get(reasons.trailing_zeros() as usize) {
+            return BattleSkillAim::Message(*message);
+        }
+    }
+    for (bit, message) in [(13, 0x2F03), (14, 0x2EA3), (15, 0x2F05)] {
+        if reasons & (1 << bit) != 0 {
+            return BattleSkillAim::Message(message);
+        }
+    }
+    match targets {
+        0 if reasons == 0 && battle_skill_needs_no_target(skill_id) => BattleSkillAim::Accepted,
+        0 => BattleSkillAim::Message(0x2EA2),
+        _ => BattleSkillAim::Quiet,
+    }
+}
+
+/// The current status of the aimed tile, or `None` if only the text on screen
+/// can tell.
+pub(crate) unsafe fn battle_skill_target_status(base: usize, manager: usize) -> Option<String> {
+    let targets = battle_skill_resolved_target_slots(manager)?.len();
+    let controller = validated_battle_skill_target_controller(manager)?;
+    let reasons = read_u32(controller.checked_add(BATTLE_SKILL_TARGET_REASONS_OFFSET)?)?;
+    let skill = read_usize(manager.checked_add(BATTLE_SKILL_TARGET_RECORD_PTR_OFFSET)?)?;
+    let skill_id = read_i32(skill)?;
+    match battle_skill_aim(reasons, targets, skill_id) {
+        BattleSkillAim::Message(id) => {
+            localized_ui_string_by_id(base, id).map(|text| normalize_dialogue_message(&text))
+        }
+        BattleSkillAim::Accepted => Some("In range.".to_string()),
+        BattleSkillAim::Quiet => Some(String::new()),
+    }
 }
 
 pub(crate) unsafe fn battle_skill_target_speech_snapshot(

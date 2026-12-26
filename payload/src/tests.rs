@@ -2171,6 +2171,54 @@ fn item_detail_speaks_nonzero_stats_effects_and_innocents() {
 }
 
 #[test]
+fn quick_memory_check_never_accepts_unreadable_pages() {
+    const PAGE: usize = 0x1000;
+    const RESERVE: Dword = 0x2000;
+    const READ_WRITE: Dword = 0x04;
+    unsafe {
+        let block =
+            VirtualAlloc(ptr::null_mut(), 4 * PAGE, MEM_COMMIT | RESERVE, READ_WRITE) as usize;
+        assert!(block != 0);
+        ptr::write_bytes(block as *mut u8, 1, 4 * PAGE);
+        assert!(is_resident_range(block, 4 * PAGE));
+        assert!(is_resident_range(block + PAGE - 2, 4));
+        assert!(is_readable_range(block, 4 * PAGE));
+
+        let mut old = 0;
+        for protection in [PAGE_NOACCESS, READ_WRITE | PAGE_GUARD] {
+            let page = (block + 2 * PAGE) as *mut c_void;
+            assert!(VirtualProtect(page, PAGE, protection, &mut old) != 0);
+            assert!(!is_resident_range(block + 2 * PAGE, 4));
+            assert!(!is_readable_range(block + 2 * PAGE, 4));
+            assert!(!is_readable_range(block + 2 * PAGE - 2, 4));
+            assert_eq!(readable_prefix_len(block, 4 * PAGE), 2 * PAGE);
+            assert!(VirtualProtect(page, PAGE, READ_WRITE, &mut old) != 0);
+        }
+
+        // Not in memory yet, but fine to read.
+        let fresh = VirtualAlloc(ptr::null_mut(), PAGE, MEM_COMMIT | RESERVE, READ_WRITE) as usize;
+        assert!(!is_resident_range(fresh, 4));
+        assert!(is_readable_range(fresh, 4));
+        let reserved = VirtualAlloc(ptr::null_mut(), PAGE, RESERVE, PAGE_NOACCESS) as usize;
+        assert!(!is_readable_range(reserved, 4));
+        assert!(!is_readable_range(usize::MAX - 2, 8));
+    }
+}
+
+#[test]
+fn battle_equipment_needs_the_right_screen_and_a_running_controller() {
+    assert!(battle_equipment_is_open(4, 100, 100));
+    assert!(battle_equipment_is_open(4, 100, 110));
+    // Closed: the kind lingers, but the controller no longer runs.
+    assert!(!battle_equipment_is_open(4, 100, 111));
+    assert!(!battle_equipment_is_open(4, 0, 3));
+    // The skill list and the other screens of the same controller.
+    for kind in [-1, 0, 1, 2, 3] {
+        assert!(!battle_equipment_is_open(kind, 100, 100));
+    }
+}
+
+#[test]
 fn equipment_slots_match_the_five_visible_rows() {
     assert_eq!(equipment_slot_label(0), Some("Main weapon"));
     assert_eq!(equipment_slot_label(1), Some("Sub weapon"));
@@ -2653,6 +2701,75 @@ fn settings_pages_map_selected_rows_to_config_ids() {
 }
 
 #[test]
+fn settings_choices_come_from_the_marked_text() {
+    for (text, choice) in [
+        (
+            "【Windowed】\u{3000}Full Screen\u{3000}\u{3000}Borderless\u{3000}",
+            Some("Windowed"),
+        ),
+        (
+            "\u{3000}Slowest\u{3000}\u{3000}Slow\u{3000}【Medium】\u{3000}Fast\u{3000}",
+            Some("Medium"),
+        ),
+        ("\u{3000}日本語\u{3000}【英語】", Some("英語")),
+        ("【1920x1080】", Some("1920x1080")),
+        ("1280x720", Some("1280x720")),
+        ("＜ 1920x1080 ＞", Some("1920x1080")),
+        ("Loading...", Some("Loading")),
+        ("【＊＊＊＊】", Some("unavailable")),
+        ("＊＊＊＊", Some("unavailable")),
+        ("【】", None),
+        ("", None),
+    ] {
+        assert_eq!(settings_choice_text(text).as_deref(), choice, "{text}");
+    }
+}
+
+#[test]
+fn a_changed_setting_speaks_its_new_choice_and_never_the_old_one() {
+    let on = RecordPanelSpeechSnapshot {
+        kind: RecordPanelKind::Settings,
+        root: 0x10000,
+        context: 1,
+        context_count: 4,
+        control: 0x14670,
+        selected: 1,
+        count: 9,
+        source_record: 0x20000,
+        catalog_record: 0,
+        record_id: 0x0C,
+        label: "Ally Effects".to_string(),
+        description: "Skip ally animations.".to_string(),
+        setting_id: Some(0x0C),
+        value: Some(0),
+        value_text: Some("On".to_string()),
+    };
+    assert_eq!(
+        format_record_panel_speech(None, &on),
+        "Ally Effects, On, page 2 of 4, item 2 of 9. Skip ally animations."
+    );
+    let changing = RecordPanelSpeechSnapshot {
+        value: Some(1),
+        ..on.clone()
+    };
+    assert!(settings_text_is_behind(&on, &changing));
+    assert_eq!(format_record_panel_speech(Some(&on), &changing), "Value 1.");
+    let off = RecordPanelSpeechSnapshot {
+        value_text: Some("Off".to_string()),
+        ..changing
+    };
+    assert!(!settings_text_is_behind(&on, &off));
+    assert_eq!(format_record_panel_speech(Some(&on), &off), "Off.");
+    // Some choices change only on screen until they are applied.
+    let shown = RecordPanelSpeechSnapshot {
+        value: on.value,
+        ..off
+    };
+    assert!(record_panel_speech_should_announce(Some(&on), &shown));
+    assert_eq!(format_record_panel_speech(Some(&on), &shown), "Off.");
+}
+
+#[test]
 fn settings_speech_is_full_on_row_change_and_concise_on_value_change() {
     let mut current = RecordPanelSpeechSnapshot {
         kind: RecordPanelKind::Settings,
@@ -2669,6 +2786,7 @@ fn settings_speech_is_full_on_row_change_and_concise_on_value_change() {
         description: "Adjust the background music volume.".to_string(),
         setting_id: Some(0x14),
         value: Some(7),
+        value_text: None,
     };
     assert_eq!(
         format_record_panel_speech(None, &current),
@@ -2721,6 +2839,7 @@ fn quest_records_use_visible_ordinals() {
         description: "Description: A request from the Martial Artist. Completion requirements: Reach Fist mastery level 15.".to_string(),
         setting_id: None,
         value: None,
+        value_text: None,
     };
     assert_eq!(
         format_record_panel_speech(None, &quest),
@@ -3756,13 +3875,53 @@ fn attack_target_slot_resolves_the_target_actors_tile() {
 }
 
 #[test]
+fn moving_onto_a_unit_that_can_carry_announces_a_tower() {
+    let status = |cost, occupant, narration| {
+        format_battle_movement_accessibility(cost, 5, 0xFD, occupant, false, narration, false)
+            .unwrap()
+    };
+    let (tower, blocking) = (BattleMoveOccupant::Tower, BattleMoveOccupant::Blocking);
+    let (regular, advanced) = (
+        BattleTileNarration::RegularMap,
+        BattleTileNarration::Advanced,
+    );
+    assert_eq!(
+        status(3, tower, regular),
+        "Forms a tower. 2 Move remaining."
+    );
+    assert_eq!(
+        status(5, tower, regular),
+        "Forms a tower; at movement limit."
+    );
+    assert_eq!(status(3, tower, advanced), "Forms a tower. Cost 3 of 5.");
+    assert_eq!(
+        status(7, tower, regular),
+        "Occupied and out of movement range by 2."
+    );
+    assert_eq!(status(3, blocking, regular), "Occupied; cannot stop here.");
+}
+
+#[test]
+fn only_a_unit_in_the_way_is_asked_about() {
+    let occupant = |slot, surface, base_panel| unsafe {
+        battle_move_occupant(0, &[], 1, slot, surface, 5, base_panel)
+    };
+    assert_eq!(occupant(None, 0xFD, false), BattleMoveOccupant::None);
+    // Things such as a beach ball leave the tile free.
+    assert_eq!(occupant(Some(2), 3, false), BattleMoveOccupant::None);
+    assert_eq!(occupant(Some(2), 0xFD, true), BattleMoveOccupant::Blocking);
+    // Units that cannot be read are never handed to the game.
+    assert_eq!(occupant(Some(2), 0xFD, false), BattleMoveOccupant::Blocking);
+}
+
+#[test]
 fn movement_accessibility_exposes_path_cost_range_and_blockers() {
     assert_eq!(
         format_battle_movement_accessibility(
             0,
             5,
             0,
-            false,
+            BattleMoveOccupant::None,
             true,
             BattleTileNarration::Advanced,
             true,
@@ -3775,7 +3934,7 @@ fn movement_accessibility_exposes_path_cost_range_and_blockers() {
             3,
             5,
             0,
-            false,
+            BattleMoveOccupant::None,
             false,
             BattleTileNarration::Advanced,
             false,
@@ -3788,7 +3947,7 @@ fn movement_accessibility_exposes_path_cost_range_and_blockers() {
             7,
             5,
             0,
-            false,
+            BattleMoveOccupant::None,
             false,
             BattleTileNarration::Advanced,
             false,
@@ -3801,7 +3960,7 @@ fn movement_accessibility_exposes_path_cost_range_and_blockers() {
             3,
             5,
             0,
-            true,
+            BattleMoveOccupant::Blocking,
             false,
             BattleTileNarration::Advanced,
             false,
@@ -3814,7 +3973,7 @@ fn movement_accessibility_exposes_path_cost_range_and_blockers() {
             u8::MAX,
             5,
             0,
-            false,
+            BattleMoveOccupant::None,
             false,
             BattleTileNarration::Advanced,
             false,
@@ -3827,7 +3986,7 @@ fn movement_accessibility_exposes_path_cost_range_and_blockers() {
             2,
             5,
             0xFE,
-            false,
+            BattleMoveOccupant::None,
             false,
             BattleTileNarration::Advanced,
             false,
@@ -3840,7 +3999,7 @@ fn movement_accessibility_exposes_path_cost_range_and_blockers() {
             2,
             -1,
             0,
-            false,
+            BattleMoveOccupant::None,
             false,
             BattleTileNarration::Advanced,
             false,
@@ -3852,7 +4011,7 @@ fn movement_accessibility_exposes_path_cost_range_and_blockers() {
             3,
             5,
             0,
-            false,
+            BattleMoveOccupant::None,
             false,
             BattleTileNarration::RegularMap,
             false,
@@ -3865,7 +4024,7 @@ fn movement_accessibility_exposes_path_cost_range_and_blockers() {
             7,
             5,
             0,
-            false,
+            BattleMoveOccupant::None,
             false,
             BattleTileNarration::RegularMap,
             false,
@@ -5455,6 +5614,32 @@ fn every_attack_map_record_has_a_placed_or_exact_description() {
         assert_attack_map_description_has_placement(pattern_id);
     }
     assert_eq!(pattern_ids.len(), record_count);
+}
+
+#[test]
+fn skill_status_follows_the_current_reasons_instead_of_old_text() {
+    use BattleSkillAim::{Accepted, Message, Quiet};
+    const FIRE: i32 = 1001;
+    const TOWER_LASER: i32 = 953;
+    const OUT_OF_RANGE: u32 = 0x2E98;
+    const NO_TARGET: u32 = 0x2EA2;
+    // Tower Laser aimed at an enemy, right after an unusable tile.
+    assert_eq!(battle_skill_aim(0, 1, TOWER_LASER), Quiet);
+    // Somebody is targeted, so an older reason no longer matters.
+    assert_eq!(battle_skill_aim(1, 1, FIRE), Quiet);
+    // Tower Move, Throw and Release go to an empty tile.
+    for skill in [955, 957, 959] {
+        assert_eq!(battle_skill_aim(0, 0, skill), Accepted);
+        assert_eq!(battle_skill_aim(1, 0, skill), Message(OUT_OF_RANGE));
+        assert_eq!(battle_skill_aim(1 << 15, 0, skill), Message(0x2F05));
+    }
+    assert_eq!(battle_skill_aim(1, 0, FIRE), Message(OUT_OF_RANGE));
+    assert_eq!(battle_skill_aim(1 << 2, 0, FIRE), Message(0x2E9A));
+    assert_eq!(battle_skill_aim(1 << 9, 0, FIRE), Message(NO_TARGET));
+    assert_eq!(battle_skill_aim(0, 0, FIRE), Message(NO_TARGET));
+    // The first reason wins, as on screen.
+    assert_eq!(battle_skill_aim(0b1001, 0, FIRE), Message(OUT_OF_RANGE));
+    assert_eq!(battle_skill_aim(1 << 14, 2, FIRE), Message(0x2EA3));
 }
 
 #[test]

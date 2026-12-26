@@ -1382,7 +1382,9 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
     };
     let target_status = if manager_kind == BATTLE_SKILL_TARGET_MANAGER_KIND {
         reconcile_battle_skill_target_status(
-            &raw_target_status,
+            battle_skill_target_status(base, manager)
+                .as_deref()
+                .unwrap_or(&raw_target_status),
             skill_target.resolved_target_slots.as_deref(),
         )
     } else {
@@ -1615,9 +1617,10 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
                     && unit.tile_x == cursor_x
                     && unit.tile_y == cursor_y
             });
-        let occupied = hovered_slots
+        let occupant_slot = hovered_slots
             .iter()
-            .any(|slot| active_unit < 0 || *slot != active_unit as usize);
+            .copied()
+            .find(|slot| active_unit < 0 || *slot != active_unit as usize);
         movement_status = movement_cost
             .zip(movement_range)
             .zip(movement_surface)
@@ -1626,7 +1629,15 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
                     cost,
                     movement,
                     surface,
-                    occupied,
+                    battle_move_occupant(
+                        base,
+                        &units,
+                        active_unit,
+                        occupant_slot,
+                        surface,
+                        movement,
+                        battle_cursor_is_base_panel(manager, cursor_x, cursor_y),
+                    ),
                     current_position,
                     narration,
                     announce_mode,

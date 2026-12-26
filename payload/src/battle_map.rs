@@ -42,6 +42,74 @@ pub(crate) const BATTLE_CHARACTER_REVENGE_GAUGE_OFFSET: usize = 0x35BC;
 
 pub(crate) type BattleMovementRangeFn = unsafe extern "system" fn(usize) -> i32;
 
+const BATTLE_CAN_STAND_ON_FUNCTION_OFFSET: usize = 0x4C_ED90;
+type BattleCanStandOnFn = unsafe extern "system" fn(usize, usize) -> u8;
+
+/// Link to the unit below in a tower, negative for the one at the bottom.
+const BATTLE_ACTOR_CARRIER_OFFSET: usize = 0x2EE;
+
+/// Surface value of a tile that a unit already stands on.
+const BATTLE_SURFACE_UNIT: u8 = 0xFD;
+
+/// What somebody on a tile means for a unit that wants to move there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BattleMoveOccupant {
+    /// Nobody, or something that can share the tile.
+    None,
+    /// Moving there makes or extends a tower.
+    Tower,
+    Blocking,
+}
+
+/// Asks the game whether the active unit may end its move on the units at a
+/// tile, the same way the game does when a move is confirmed.
+pub(crate) unsafe fn battle_move_occupant(
+    base: usize,
+    units: &[BattleUnitProbe],
+    active_unit: i32,
+    occupant_slot: Option<usize>,
+    surface: u8,
+    movement: i32,
+    base_panel: bool,
+) -> BattleMoveOccupant {
+    let Some(occupant_slot) = occupant_slot else {
+        return BattleMoveOccupant::None;
+    };
+    if i32::from(surface) <= movement {
+        return BattleMoveOccupant::None;
+    }
+    if surface != BATTLE_SURFACE_UNIT || base_panel {
+        return BattleMoveOccupant::Blocking;
+    }
+    let actor = |slot: usize| {
+        units
+            .iter()
+            .find(|unit| unit.slot == slot)
+            .map(|unit| unit.actor)
+            .filter(|actor| *actor >= 0x10000 && is_readable_range(*actor, HUB_ACTOR_STRIDE))
+    };
+    let can_stand = || {
+        let mover = actor(usize::try_from(active_unit).ok()?)?;
+        let mut bottom = actor(occupant_slot)?;
+        for _ in 0..units.len() {
+            let Ok(below) =
+                usize::try_from(read_i16(bottom.checked_add(BATTLE_ACTOR_CARRIER_OFFSET)?)?)
+            else {
+                let function: BattleCanStandOnFn =
+                    std::mem::transmute(base.checked_add(BATTLE_CAN_STAND_ON_FUNCTION_OFFSET)?);
+                return Some(function(mover, bottom) != 0);
+            };
+            bottom = actor(below)?;
+        }
+        None
+    };
+    if can_stand() == Some(true) {
+        BattleMoveOccupant::Tower
+    } else {
+        BattleMoveOccupant::Blocking
+    }
+}
+
 pub(crate) static BATTLE_QUERY_MANAGER: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) static BATTLE_ADVANCED_EXPLORATION: AtomicBool = AtomicBool::new(false);
@@ -254,7 +322,7 @@ pub(crate) fn format_battle_movement_accessibility(
     path_cost: u8,
     movement: i32,
     surface: u8,
-    occupied: bool,
+    occupant: BattleMoveOccupant,
     current_position: bool,
     narration: BattleTileNarration,
     announce_range: bool,
@@ -279,7 +347,7 @@ pub(crate) fn format_battle_movement_accessibility(
     }
 
     let cost = path_cost as i32;
-    if occupied {
+    if occupant != BattleMoveOccupant::None {
         if cost > movement {
             return Some(if advanced {
                 format!(
@@ -288,6 +356,15 @@ pub(crate) fn format_battle_movement_accessibility(
                 )
             } else {
                 format!("Occupied and out of movement range by {}.", cost - movement)
+            });
+        }
+        if occupant == BattleMoveOccupant::Tower {
+            return Some(if advanced {
+                format!("Forms a tower. Cost {} of {}.", cost, movement)
+            } else if cost == movement {
+                "Forms a tower; at movement limit.".to_string()
+            } else {
+                format!("Forms a tower. {} Move remaining.", movement - cost)
             });
         }
         return Some(if advanced {

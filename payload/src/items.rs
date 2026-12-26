@@ -34,6 +34,12 @@ pub(crate) const EQUIPMENT_MAIN_MENU_CHILD_OFFSET: usize = 0x98;
 
 pub(crate) const EQUIPMENT_VTABLE_OFFSET: usize = 0x98_9A50;
 
+const BATTLE_EQUIPMENT_CONTROLLER_KIND: i32 = 4;
+
+const BATTLE_EQUIPMENT_CHILD_OFFSET: usize = 0x4230;
+
+const BATTLE_EQUIPMENT_IDLE_FRAMES: u64 = 10;
+
 pub(crate) const EQUIPMENT_STATE_OFFSET: usize = 0x14;
 
 pub(crate) const EQUIPMENT_SLOT_STATE: i32 = 0;
@@ -348,8 +354,7 @@ pub(crate) fn equipment_slot_label(slot: i32) -> Option<&'static str> {
     }
 }
 
-pub(crate) unsafe fn active_equipment_root() -> Option<usize> {
-    let module = module_base().ok()?;
+unsafe fn main_menu_equipment_root() -> Option<usize> {
     let main_menu = MAIN_MENU_PTR.load(Ordering::SeqCst);
     if main_menu < 0x10000
         || read_i32(main_menu.checked_add(EQUIPMENT_MAIN_MENU_STATE_OFFSET)?)
@@ -357,7 +362,37 @@ pub(crate) unsafe fn active_equipment_root() -> Option<usize> {
     {
         return None;
     }
-    let root = read_usize(main_menu.checked_add(EQUIPMENT_MAIN_MENU_CHILD_OFFSET)?)?;
+    read_usize(main_menu.checked_add(EQUIPMENT_MAIN_MENU_CHILD_OFFSET)?)
+}
+
+/// The controller keeps its last kind after closing, so it must also have run
+/// just now.
+pub(crate) fn battle_equipment_is_open(kind: i32, last_run_frame: u64, frame: u64) -> bool {
+    kind == BATTLE_EQUIPMENT_CONTROLLER_KIND
+        && last_run_frame != 0
+        && frame.saturating_sub(last_run_frame) <= BATTLE_EQUIPMENT_IDLE_FRAMES
+}
+
+/// The Equipment command in battle opens the same screen as the main menu, but
+/// inside the controller that also shows the skill list.
+unsafe fn battle_equipment_root(module: usize) -> Option<usize> {
+    active_battle_manager(module)?;
+    let controller = BATTLE_SKILL_CONTROLLER.load(Ordering::SeqCst);
+    if controller < 0x10000 {
+        return None;
+    }
+    let kind = read_i32(controller.checked_add(BATTLE_SKILL_CONTROLLER_KIND_OFFSET)?)?;
+    battle_equipment_is_open(
+        kind,
+        BATTLE_SKILL_DISPATCH_FRAME.load(Ordering::SeqCst),
+        PRESENT_FRAMES.load(Ordering::SeqCst),
+    )
+    .then(|| controller.checked_add(BATTLE_EQUIPMENT_CHILD_OFFSET))?
+}
+
+pub(crate) unsafe fn active_equipment_root() -> Option<usize> {
+    let module = module_base().ok()?;
+    let root = main_menu_equipment_root().or_else(|| battle_equipment_root(module))?;
     if root < 0x10000
         || read_usize(root) != module.checked_add(EQUIPMENT_VTABLE_OFFSET)
         || !read_i32(root.checked_add(EQUIPMENT_STATE_OFFSET)?)

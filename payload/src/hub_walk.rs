@@ -14,6 +14,7 @@ const CONTROLLER_PLAYER_OFFSET: usize = 0xA0;
 const CONTROLLER_TOUCHED_SLOT_OFFSET: usize = 0xB0;
 const ACTOR_RADIUS_OFFSET: usize = 0x74;
 const MAP_CORNER_HEIGHTS_OFFSET: usize = 0x04BE_1790;
+const CAMERA_TURN_OFFSET: usize = 0x06A0_CF6C;
 
 const VK_G: i32 = 0x47;
 const VK_H: i32 = 0x48;
@@ -216,7 +217,9 @@ impl HubMap {
     ) -> Option<Route> {
         const NO_HEADING: usize = 8;
         const TURN_COST: u32 = 45;
-        const JUMP_COST: u32 = 60;
+        // Landing in the wrong place costs far more than walking round, so a
+        // jump has to save about twenty steps.
+        const JUMP_COST: u32 = 240;
         let inside = |t: Tile| t.0 >= 0 && t.1 >= 0 && t.0 < SIDE && t.1 < SIDE;
         if !inside(start) || !inside(target) {
             return None;
@@ -307,12 +310,15 @@ fn advance(tile: Tile, direction: usize, steps: usize) -> Tile {
 /// "A, 8 steps, jump after 2".
 fn leg_text(map: &HubMap, start: Tile, leg: (usize, usize), rotation: usize) -> String {
     let (direction, count) = leg;
-    let jump = (0..count).find(|step| map.needs_jump(advance(start, direction, *step), direction));
-    let jump = match jump {
-        Some(0) => ", jump first".to_string(),
-        Some(step) => format!(", jump after {step}"),
-        None => String::new(),
-    };
+    let jump = (0..count)
+        .filter(|step| map.needs_jump(advance(start, direction, *step), direction))
+        .enumerate()
+        .map(|(index, step)| match (index, step) {
+            (0, 0) => ", jump first".to_string(),
+            (0, _) => format!(", jump after {step}"),
+            _ => format!(" and after {step}"),
+        })
+        .collect::<String>();
     format!(
         "{}, {}{jump}",
         key_name(direction, rotation),
@@ -352,9 +358,18 @@ fn direction_towards(dx: f32, dy: f32) -> Option<usize> {
 }
 
 /// Keys that move towards a direction when the camera is turned `rotation`
-/// quarter turns from usual.
+/// eighths of a turn from usual.
 fn key_name(direction: usize, rotation: usize) -> &'static str {
-    KEY_NAMES[(direction + 8 - rotation * 2) % 8]
+    KEY_NAMES[(direction + 8 - rotation) % 8]
+}
+
+/// Eighths of a turn from the usual camera, from the camera's angle in radians.
+fn camera_rotation(angle: f32) -> Option<usize> {
+    if !angle.is_finite() || angle.abs() > 1000.0 {
+        return None;
+    }
+    let eighths = (-angle / std::f32::consts::FRAC_PI_4).round() as i32 - 1;
+    Some(eighths.rem_euclid(8) as usize)
 }
 
 /// Direction the held movement keys push towards.
@@ -364,7 +379,7 @@ fn held_direction(keys: [bool; 4], rotation: usize) -> Option<usize> {
     DIRECTIONS
         .iter()
         .position(|value| *value == push)
-        .map(|index| (index + rotation * 2) % 8)
+        .map(|index| (index + rotation) % 8)
 }
 
 fn steps_text(count: usize) -> String {
@@ -404,6 +419,8 @@ struct Guidance {
     map: HubMap,
     blocked: HashSet<Tile>,
     command: Option<usize>,
+    /// Where the current leg ends.
+    corner: Option<Tile>,
     command_frame: u64,
     /// The command was called before its corner was reached.
     early: bool,
@@ -423,6 +440,8 @@ struct Guidance {
     stalls: u32,
     /// Ledge being jumped, when it was last called and how often.
     jump: Option<(Tile, u64, u32)>,
+    /// The camera turned, so the keys last called are wrong now.
+    camera_turned: bool,
 }
 
 /// What one guidance update wants to say.
@@ -465,8 +484,10 @@ struct HubWalk {
     followers: HashSet<usize>,
     near_slot: Option<usize>,
     touched_slot: Option<usize>,
+    /// How far the camera is turned from usual, in eighths of a turn.
     rotation: usize,
     rotation_votes: (usize, u32),
+    camera_angle: Option<f32>,
     last_news: usize,
     /// A headline is the latest speech, so anything nearby may cut it off.
     reading_news: bool,
@@ -505,7 +526,24 @@ impl HubWalk {
         }
     }
 
-    /// Notices a turned camera from which way the player actually moves.
+    /// Takes over the camera's direction once it has stopped turning. Returns
+    /// whether the keys now lead somewhere else.
+    fn follow_camera(&mut self, angle: f32) -> bool {
+        let steady = self
+            .camera_angle
+            .replace(angle)
+            .is_some_and(|last| (last - angle).abs() < 0.005);
+        match camera_rotation(angle) {
+            Some(rotation) if steady && rotation != self.rotation => {
+                self.rotation = rotation;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Notices a turned camera from which way the player actually moves. Only
+    /// needed when the camera itself cannot be read.
     fn learn_rotation(&mut self, single_key: bool) -> bool {
         let (Some(held), true) = (self.held, single_key) else {
             self.rotation_votes = (0, 0);
@@ -519,7 +557,7 @@ impl HubWalk {
         let Some(actual) = direction_towards(vx, vy) else {
             return false;
         };
-        let turn = ((actual + 8 - held) % 8) / 2;
+        let turn = (actual + 8 - held) % 8;
         if turn == 0 {
             self.rotation_votes = (0, 0);
             return false;
@@ -532,7 +570,7 @@ impl HubWalk {
         if self.rotation_votes.1 < 20 {
             return false;
         }
-        self.rotation = (self.rotation + turn) % 4;
+        self.rotation = (self.rotation + turn) % 8;
         self.rotation_votes = (0, 0);
         true
     }
@@ -786,7 +824,8 @@ unsafe fn start_guidance(walk: &mut HubWalk, frame: u64, module: usize, player: 
         return;
     };
     log_line(&format!(
-        "hub_walk frame={frame} event=route start={start:?} target={:?} heights={used_heights} steps={:?} obstacles={}",
+        "hub_walk frame={frame} event=route rotation={} start={start:?} target={:?} heights={used_heights} steps={:?} obstacles={}",
+        walk.rotation,
         destination.tile(),
         route.steps,
         blocked.len()
@@ -803,6 +842,7 @@ unsafe fn start_guidance(walk: &mut HubWalk, frame: u64, module: usize, player: 
         map,
         blocked: HashSet::new(),
         command: None,
+        corner: None,
         command_frame: frame,
         early: false,
         short: false,
@@ -815,8 +855,9 @@ unsafe fn start_guidance(walk: &mut HubWalk, frame: u64, module: usize, player: 
         progress_frame: frame,
         stalls: 0,
         jump: None,
+        camera_turned: false,
     };
-    guidance.adopt(&legs, frame);
+    guidance.adopt(start, &legs, frame);
     walk.guidance = Some(guidance);
 }
 
@@ -837,13 +878,40 @@ fn legs_to(route: &Route, destination: &Neighbour, player: (f32, f32)) -> Vec<(u
 
 impl Guidance {
     /// Makes the first of these legs the current command.
-    fn adopt(&mut self, legs: &[(usize, usize)], frame: u64) {
+    fn adopt(&mut self, start: Tile, legs: &[(usize, usize)], frame: u64) {
         self.command = legs.first().map(|leg| leg.0);
+        self.corner = legs.first().map(|leg| advance(start, leg.0, leg.1));
         self.short = legs.first().is_some_and(|leg| leg.1 <= SHORT_LEG);
         self.then = legs.get(1).filter(|_| self.short).map(|leg| leg.0);
         self.command_frame = frame;
         self.early = false;
         self.reminded = false;
+        self.camera_turned = false;
+    }
+
+    /// Whether the current leg goes past this tile. A ledge after the corner is
+    /// not on the way.
+    fn leg_passes(&self, tile: Tile) -> bool {
+        let (Some(direction), Some(corner)) = (self.command, self.corner) else {
+            return true;
+        };
+        let (dx, dy) = DIRECTIONS[direction];
+        (corner.0 - tile.0) * dx + (corner.1 - tile.1) * dy > 0
+    }
+
+    /// The keys mean other directions now: forget what failed with the old
+    /// ones and call the way again.
+    fn camera_changed(&mut self, frame: u64) {
+        self.command = None;
+        self.then = None;
+        self.rest = None;
+        self.jump = None;
+        self.early = false;
+        self.blocked.clear();
+        self.stalls = 0;
+        self.best_steps = usize::MAX;
+        self.progress_frame = frame;
+        self.camera_turned = !self.arrived;
     }
 }
 
@@ -933,7 +1001,7 @@ fn advise(
         guidance.early = false;
         let direction = guidance.command.unwrap_or_default();
         let ahead = guidance.map.look_ahead(player, velocity);
-        if guidance.map.needs_jump(ahead, direction) {
+        if guidance.map.needs_jump(ahead, direction) && guidance.leg_passes(ahead) {
             let (called, attempts) = match guidance.jump {
                 Some((tile, called, attempts)) if tile == ahead => (Some(called), attempts),
                 // Another ledge: wait until the last jump is over.
@@ -994,9 +1062,13 @@ fn advise(
 
     let mut blocked = obstacles(actors, walk, destination.slot);
     blocked.extend(&guidance.blocked);
+    // Stopped before an early called turn, the old way is as good as the new.
+    let heading = guidance
+        .command
+        .filter(|_| !(standing && guidance.early && !on_command));
     let route = guidance
         .map
-        .route(here, destination.tile(), guidance.command, &blocked);
+        .route(here, destination.tile(), heading, &blocked);
     let Some(route) = route else {
         let message = format!("No route to {} from here. Guidance off.", guidance.name);
         return Advice::finish("route_lost", message);
@@ -1010,22 +1082,26 @@ fn advise(
         return Advice::default();
     };
     let note = Some(format!(
-        "here={here:?} held={:?} remaining={} obstacles={}",
+        "here={here:?} rotation={} held={:?} remaining={} obstacles={}",
+        walk.rotation,
         walk.held,
         route.steps.len(),
         blocked.len()
     ));
     if standing {
         let same = guidance.command == Some(direction);
+        let turned = guidance.camera_turned;
         let reminded = guidance.reminded;
         let text = legs_text(&guidance.map, here, &legs, walk.rotation);
-        guidance.adopt(&legs, frame);
+        guidance.adopt(here, &legs, frame);
         guidance.rest = Some(player);
         guidance.reminded = reminded;
         return Advice {
             note,
             ..if missed {
                 Advice::say("missed", format!("Not quite there. Tap {text}."))
+            } else if turned {
+                Advice::say("camera", format!("Camera turned. {text}."))
             } else if same {
                 Advice::say("left", format!("{text}."))
             } else {
@@ -1035,6 +1111,7 @@ fn advise(
     }
     let mut start = here;
     if guidance.command == Some(direction) {
+        guidance.corner = Some(advance(here, direction, count));
         // Call the turn while there is still time to react to it.
         let lead = (velocity.0.abs().max(velocity.1.abs()) * LEAD_FRAMES / TILE).round() as usize;
         if !on_command || guidance.short || legs.len() < 2 || count > lead.max(1) {
@@ -1043,7 +1120,7 @@ fn advise(
         start = advance(here, direction, count);
         legs.remove(0);
         let text = legs_text(&guidance.map, start, &legs, walk.rotation);
-        guidance.adopt(&legs, frame);
+        guidance.adopt(start, &legs, frame);
         guidance.early = true;
         return Advice {
             note,
@@ -1052,21 +1129,33 @@ fn advise(
     }
     if guidance.then == Some(direction) && walk.held == Some(direction) {
         // Already doing what was announced as coming next.
-        guidance.adopt(&legs, frame);
+        guidance.adopt(here, &legs, frame);
         guidance.short = false;
         return Advice::default();
     }
     if !blocked_now && frame.saturating_sub(guidance.command_frame) < COMMAND_GAP_FRAMES {
         return Advice::default();
     }
+    // In the air the tile below says nothing about where the player will land.
+    if !blocked_now
+        && guidance
+            .jump
+            .is_some_and(|(_, called, _)| frame.saturating_sub(called) < JUMP_CALL_FRAMES)
+    {
+        return Advice::default();
+    }
     let text = legs_text(&guidance.map, start, &legs, walk.rotation);
-    guidance.adopt(&legs, frame);
+    let reason = if guidance.camera_turned {
+        "Camera turned. "
+    } else if blocked_now {
+        "Blocked. "
+    } else {
+        ""
+    };
+    guidance.adopt(start, &legs, frame);
     Advice {
         note,
-        ..Advice::say(
-            "command",
-            format!("{}{text}.", if blocked_now { "Blocked. " } else { "" }),
-        )
+        ..Advice::say("command", format!("{reason}{text}."))
     }
 }
 
@@ -1278,11 +1367,20 @@ pub(crate) unsafe fn poll_hub_walk(frame: u64) {
     let keys = ["W", "A", "S", "D"].map(|key| input_mask_contains_named_key(mask, &[key]));
     let held = held_direction(keys, walk.rotation);
     walk.record(frame, player, held);
-    if walk.learn_rotation(keys.iter().filter(|down| **down).count() == 1) {
+    let camera = read_f32_scalar_at(module + CAMERA_TURN_OFFSET)
+        .filter(|angle| camera_rotation(*angle).is_some());
+    let turned = match camera {
+        Some(angle) => walk.follow_camera(angle),
+        None => walk.learn_rotation(keys.iter().filter(|down| **down).count() == 1),
+    };
+    if turned {
         log_line(&format!(
-            "hub_walk frame={frame} event=camera_turned rotation={}",
+            "hub_walk frame={frame} event=camera_turned rotation={} angle={camera:?}",
             walk.rotation
         ));
+        if let Some(guidance) = &mut walk.guidance {
+            guidance.camera_changed(frame);
+        }
     }
 
     let shift = (GetAsyncKeyState(VK_SHIFT) as u16 & 0x8000) != 0;
@@ -1499,7 +1597,7 @@ mod tests {
 
     #[test]
     fn spoken_keys_move_in_the_planned_direction_at_every_rotation() {
-        for rotation in 0..4 {
+        for rotation in 0..8 {
             for index in 0..8 {
                 let name = key_name(index, rotation);
                 let keys = ["W", "A", "S", "D"].map(|key| name.split(" and ").any(|k| k == key));
@@ -1542,6 +1640,7 @@ mod tests {
             map,
             blocked: HashSet::new(),
             command: None,
+            corner: None,
             command_frame: 1,
             early: false,
             short: false,
@@ -1554,8 +1653,9 @@ mod tests {
             progress_frame: 1,
             stalls: 0,
             jump: None,
+            camera_turned: false,
         };
-        guidance.adopt(&legs, 1);
+        guidance.adopt(world_tile(start), &legs, 1);
         let mut walk = HubWalk::default();
         let mut player = start;
         let mut said = vec![(1, format!("Hold {first}."), false)];
@@ -1831,6 +1931,170 @@ mod tests {
         }
     }
 
+    /// Raised by 15 from x = 10 on, with a ramp up at y = 20.
+    fn terrace() -> HubMap {
+        let corners = (0..SIDE * SIDE)
+            .map(|index| match (index / SIDE, index % SIDE) {
+                (10, 20) => [-100.0, -100.0, -115.0, -115.0],
+                (10.., _) => [-115.0; 4],
+                _ => [-100.0; 4],
+            })
+            .collect::<Vec<[f32; 4]>>();
+        HubMap::new(40, 40, &open_mask(), Some(&corners))
+    }
+
+    fn guided(map: HubMap, command: Direction, corner: Tile) -> Guidance {
+        Guidance {
+            target: HubInteractableActor {
+                slot: 7,
+                address: 0,
+                event_id: 0,
+                character_id: 5000,
+                destination_index: usize::MAX,
+            },
+            name: "Goal".to_string(),
+            map,
+            blocked: HashSet::new(),
+            command: Some(direction(command)),
+            corner: Some(corner),
+            command_frame: 1,
+            early: false,
+            short: false,
+            then: None,
+            rest: None,
+            arrived: false,
+            reminded: false,
+            last_plan_frame: 1,
+            best_steps: usize::MAX,
+            progress_frame: 1,
+            stalls: 0,
+            jump: None,
+            camera_turned: false,
+        }
+    }
+
+    fn goal_at(tile: Tile) -> Neighbour {
+        Neighbour {
+            slot: 7,
+            name: Some("Goal".to_string()),
+            world: (tile.0 as f32 * TILE + 6.0, tile.1 as f32 * TILE + 6.0),
+            radius: 8.0,
+        }
+    }
+
+    /// A player who has walked to `player` at `velocity`, up to `frame`.
+    fn walked(
+        frame: u64,
+        player: (f32, f32),
+        velocity: (f32, f32),
+        held: Option<usize>,
+    ) -> HubWalk {
+        let mut walk = HubWalk::default();
+        for back in (0..60).rev() {
+            let back_f = back as f32;
+            walk.record(
+                frame - back,
+                (
+                    player.0 - velocity.0 * back_f,
+                    player.1 - velocity.1 * back_f,
+                ),
+                held,
+            );
+        }
+        walk
+    }
+
+    fn advice(guidance: &mut Guidance, walk: &HubWalk, frame: u64, goal: Tile) -> Option<String> {
+        let goal = goal_at(goal);
+        let player = *walk.history.back().unwrap();
+        let actors = [goal.clone()];
+        advise(
+            walk,
+            guidance,
+            frame,
+            player,
+            None,
+            &actors,
+            Some(&goal),
+            "Jump.",
+        )
+        .speech
+        .map(|speech| speech.1)
+    }
+
+    #[test]
+    fn a_ledge_after_the_corner_is_not_called() {
+        let right = Some(direction((1, 0)));
+        let walk = walked(100, (111.0, 66.0), (2.0, 0.0), right);
+        // The way goes over the ledge.
+        let mut over = guided(terrace(), (1, 0), (14, 5));
+        assert_eq!(
+            advice(&mut over, &walk, 100, (20, 5)),
+            Some("Jump.".to_string())
+        );
+        // The way turns off in front of it.
+        let mut along = guided(terrace(), (1, 0), (9, 5));
+        assert_ne!(
+            advice(&mut along, &walk, 100, (8, 30)),
+            Some("Jump.".to_string())
+        );
+        assert_eq!(along.jump, None);
+    }
+
+    #[test]
+    fn nothing_changes_while_the_player_is_in_the_air() {
+        // The goal is to the side, so another way is called after landing.
+        let walk = walked(118, (150.0, 66.0), (2.0, 0.0), Some(direction((1, 0))));
+        let mut guidance = guided(terrace(), (1, 0), (12, 5));
+        guidance.jump = Some(((9, 5), 100, 1));
+        assert_eq!(advice(&mut guidance, &walk, 118, (12, 30)), None);
+        let walk = walked(150, (150.0, 66.0), (2.0, 0.0), Some(direction((1, 0))));
+        assert!(advice(&mut guidance, &walk, 150, (12, 30)).is_some());
+    }
+
+    #[test]
+    fn stopping_before_an_early_turn_keeps_to_the_way_round_a_ledge() {
+        // Told to go right along the ramp's row, but stopped two tiles short.
+        let walk = walked(100, (102.0, 222.0), (0.0, 0.0), None);
+        let mut guidance = guided(terrace(), (1, 0), (20, 20));
+        guidance.early = true;
+        let said = advice(&mut guidance, &walk, 100, (20, 20)).unwrap();
+        assert!(!said.contains("jump"), "{said}");
+        assert!(said.starts_with("From here: "), "{said}");
+    }
+
+    #[test]
+    fn a_jump_must_save_about_twenty_steps() {
+        let map = terrace();
+        let jumps = |start: Tile, target: Tile| {
+            let mut tile = start;
+            let mut jumps = 0;
+            for step in map
+                .route(start, target, None, &HashSet::new())
+                .unwrap()
+                .steps
+            {
+                jumps += usize::from(map.needs_jump(tile, step));
+                tile = advance(tile, step, 1);
+            }
+            jumps
+        };
+        assert_eq!(jumps((8, 14), (13, 14)), 0);
+        assert_eq!(jumps((8, 1), (13, 1)), 1);
+    }
+
+    #[test]
+    fn every_jump_on_a_leg_is_announced() {
+        let corners = (0..SIDE * SIDE)
+            .map(|index| [-100.0 - (index / SIDE / 5 * 15) as f32; 4])
+            .collect::<Vec<[f32; 4]>>();
+        let map = HubMap::new(20, 10, &open_mask(), Some(&corners));
+        assert_eq!(
+            leg_text(&map, (4, 5), (direction((1, 0)), 8), 0),
+            "W and D, 8 steps, jump first and after 5"
+        );
+    }
+
     #[test]
     fn default_jump_binding_is_named() {
         // Codes from the player's saved bindings: Space, W, J and P.
@@ -1896,5 +2160,110 @@ mod tests {
             held_direction([true, false, false, false], walk.rotation),
             Some(direction((-1, 1)))
         );
+    }
+
+    #[test]
+    fn camera_angle_gives_the_direction_of_every_key() {
+        let pi = std::f32::consts::PI;
+        for degrees in (-720..720).step_by(45) {
+            let angle = (degrees as f32).to_radians();
+            let rotation = camera_rotation(angle).unwrap();
+            for (keys, (right, down)) in [
+                ([true, false, false, false], (0.0, -1.0)),
+                ([false, true, false, false], (-1.0, 0.0)),
+                ([false, false, true, false], (0.0, 1.0)),
+                ([false, false, false, true], (1.0, 0.0)),
+            ] {
+                let (sin, cos) = (-angle).sin_cos();
+                let moved = (cos * right - sin * down, -(cos * down + sin * right));
+                assert_eq!(
+                    held_direction(keys, rotation),
+                    direction_towards(moved.0, moved.1),
+                    "{degrees} {keys:?}"
+                );
+            }
+        }
+        assert_eq!(camera_rotation(-pi / 4.0), Some(0));
+        assert_eq!(camera_rotation(f32::NAN), None);
+    }
+
+    #[test]
+    fn camera_is_followed_while_standing_still_once_it_stops_turning() {
+        let mut walk = HubWalk::default();
+        let usual = -std::f32::consts::FRAC_PI_4;
+        assert!(!walk.follow_camera(usual));
+        assert!(!walk.follow_camera(usual));
+        for step in 1..=20 {
+            assert!(!walk.follow_camera(usual + step as f32 * 0.157));
+        }
+        let turned = usual + std::f32::consts::PI;
+        walk.follow_camera(turned);
+        walk.follow_camera(turned);
+        assert_eq!(walk.rotation, 4);
+        assert_eq!(key_name(direction((1, -1)), walk.rotation), "A");
+        assert!(!walk.follow_camera(turned));
+    }
+
+    #[test]
+    fn turning_the_camera_calls_the_way_again() {
+        for held in [false, true] {
+            let map = HubMap::new(40, 40, &open_mask(), None);
+            let goal = Neighbour {
+                slot: 7,
+                name: Some("Goal".to_string()),
+                world: (366.0, 366.0),
+                radius: 8.0,
+            };
+            let player = (66.0, 66.0);
+            let mut guidance = Guidance {
+                target: HubInteractableActor {
+                    slot: 7,
+                    address: 0,
+                    event_id: 0,
+                    character_id: 5000,
+                    destination_index: usize::MAX,
+                },
+                name: "Goal".to_string(),
+                map,
+                blocked: HashSet::from([(6, 6)]),
+                command: Some(direction((1, 1))),
+                corner: None,
+                command_frame: 1,
+                early: false,
+                short: false,
+                then: None,
+                rest: Some(player),
+                arrived: false,
+                reminded: true,
+                last_plan_frame: 1,
+                best_steps: 5,
+                progress_frame: 1,
+                stalls: 3,
+                jump: None,
+                camera_turned: false,
+            };
+            let mut walk = HubWalk {
+                rotation: 4,
+                ..HubWalk::default()
+            };
+            guidance.camera_changed(100);
+            let mut said = Vec::new();
+            for frame in 100..160 {
+                let keys = [held, false, false, false];
+                walk.record(frame, player, held_direction(keys, walk.rotation));
+                let advice = advise(
+                    &walk,
+                    &mut guidance,
+                    frame,
+                    player,
+                    None,
+                    &[goal.clone()],
+                    Some(&goal),
+                    "Jump.",
+                );
+                said.extend(advice.speech.map(|speech| speech.1));
+            }
+            assert_eq!(said, ["Camera turned. S, 24 steps."], "held={held}");
+        }
     }
 }

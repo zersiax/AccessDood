@@ -956,6 +956,8 @@ struct RecordPanelSpeechSnapshot {
     description: String,
     setting_id: Option<i32>,
     value: Option<i32>,
+    /// The current choice as the screen shows it.
+    value_text: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -1601,6 +1603,7 @@ extern "system" {
         flNewProtect: Dword,
         lpflOldProtect: *mut Dword,
     ) -> Bool;
+    fn K32QueryWorkingSetEx(hProcess: *mut c_void, pv: *mut WorkingSetPage, cb: Dword) -> Bool;
     fn VirtualQuery(
         lpAddress: *const c_void,
         lpBuffer: *mut MemoryBasicInformation,
@@ -1691,6 +1694,7 @@ static BATTLE_CURSOR_UPDATE_INSTALLED: AtomicBool = AtomicBool::new(false);
 static BATTLE_CURSOR_UPDATE_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
 static BATTLE_CURSOR_ROOT: AtomicUsize = AtomicUsize::new(0);
 static BATTLE_SKILL_CONTROLLER: AtomicUsize = AtomicUsize::new(0);
+static BATTLE_SKILL_DISPATCH_FRAME: AtomicU64 = AtomicU64::new(0);
 static BATTLE_BONUS_TABLE_PROBE_HASH: AtomicU64 = AtomicU64::new(0);
 static BATTLE_BONUS_PROGRESS_PROBE_HASH: AtomicU64 = AtomicU64::new(0);
 static BATTLE_QUERY_SELECTED_SLOT: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -2620,12 +2624,53 @@ unsafe fn announce_current_mana(frame: u64) {
     ));
 }
 
+/// Logs every so often how fast the game runs and how much of that the mod's
+/// own work takes.
+fn record_frame_time(frame: u64, work_started: Instant) {
+    const FRAMES: u32 = 1_800;
+    struct Window {
+        started: Instant,
+        frames: u32,
+        work: Duration,
+        longest: Duration,
+    }
+    static WINDOW: Mutex<Option<Window>> = Mutex::new(None);
+
+    let now = Instant::now();
+    let work = now.duration_since(work_started);
+    let Ok(mut current) = WINDOW.lock() else {
+        return;
+    };
+    let window = current.get_or_insert(Window {
+        started: work_started,
+        frames: 0,
+        work: Duration::ZERO,
+        longest: Duration::ZERO,
+    });
+    window.frames += 1;
+    window.work += work;
+    window.longest = window.longest.max(work);
+    if window.frames < FRAMES {
+        return;
+    }
+    let seconds = now.duration_since(window.started).as_secs_f64().max(0.001);
+    log_line(&format!(
+        "frame_time frame={} fps={:.1} mod_average_us={} mod_longest_us={}",
+        frame,
+        f64::from(window.frames) / seconds,
+        window.work.as_micros() / u128::from(window.frames),
+        window.longest.as_micros()
+    ));
+    *current = None;
+}
+
 unsafe extern "system" fn hooked_present(
     this: *mut c_void,
     sync_interval: u32,
     flags: u32,
 ) -> Hresult {
     let frame = PRESENT_FRAMES.fetch_add(1, Ordering::SeqCst) + 1;
+    let work_started = Instant::now();
     let f4_pressed = function_key_pressed(VK_F4);
     let f5_pressed = function_key_pressed(VK_F5);
     let subtitle_toggle_message = subtitle_speech_state()
@@ -2899,6 +2944,8 @@ unsafe extern "system" fn hooked_present(
             frame, spoken, message
         ));
     }
+
+    record_frame_time(frame, work_started);
 
     let original = ORIGINAL_PRESENT.load(Ordering::SeqCst);
     if original == 0 {

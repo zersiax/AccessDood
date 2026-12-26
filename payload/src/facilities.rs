@@ -75,6 +75,22 @@ pub(crate) const SETTINGS_RECORD_LABEL_OFFSET: usize = 0x20;
 
 pub(crate) const SETTINGS_RECORD_HELP_OFFSET: usize = 0x120;
 
+const SETTINGS_RECORD_CHOICES_OFFSET: usize = 0x228;
+
+const SETTINGS_CHOICE_STRIDE: usize = 0x100;
+
+const SETTINGS_RECORD_CHOICE_INDEX_OFFSET: usize = 0xC28;
+
+const SETTINGS_RECORD_CHOICE_COUNT_OFFSET: usize = 0xC2A;
+
+/// The four volume settings are sliders from 0 to 10 without any text.
+const SETTINGS_VOLUME_IDS: std::ops::RangeInclusive<i32> = 0x14..=0x17;
+
+/// The screen shows a new choice slightly after the setting has changed.
+const SETTINGS_TEXT_WAIT_FRAMES: u64 = 30;
+
+static SETTINGS_TEXT_BEHIND_SINCE: AtomicU64 = AtomicU64::new(0);
+
 pub(crate) const BATTLE_MANAGER_SIZE: usize = 0x0C_0620;
 
 pub(crate) const BATTLE_UI_LEGEND_LABEL_OFFSET: usize = 0x87914;
@@ -1269,6 +1285,65 @@ pub(crate) unsafe fn settings_value(base: usize, setting_id: i32) -> Option<i32>
     Some(i32::from(function(setting_id)))
 }
 
+/// The choice in effect from the text of a row, which lists every choice and
+/// puts the current one in brackets.
+pub(crate) fn settings_choice_text(text: &str) -> Option<String> {
+    let marked = text
+        .split_once('【')
+        .and_then(|(_, rest)| rest.split_once('】'))
+        .map_or(text, |(choice, _)| choice)
+        // Arrows around a value that can be changed, and "Loading...".
+        .trim_matches(|character: char| {
+            character.is_whitespace() || matches!(character, '＜' | '＞' | '.')
+        });
+    if !marked.is_empty() && marked.chars().all(|character| character == '＊') {
+        return Some("unavailable".to_string());
+    }
+    normalize_record_panel_text(marked)
+}
+
+unsafe fn settings_value_text(
+    record: usize,
+    setting_id: Option<i32>,
+    value: Option<i32>,
+) -> Option<String> {
+    if setting_id.is_some_and(|id| SETTINGS_VOLUME_IDS.contains(&id)) {
+        return value.map(|value| format!("{value} of 10"));
+    }
+    let index = read_i16(record.checked_add(SETTINGS_RECORD_CHOICE_INDEX_OFFSET)?)?;
+    let count = read_i16(record.checked_add(SETTINGS_RECORD_CHOICE_COUNT_OFFSET)?)?;
+    if !(1..=10).contains(&count) || !(0..count).contains(&index) {
+        return None;
+    }
+    let choice = record
+        .checked_add(SETTINGS_RECORD_CHOICES_OFFSET + index as usize * SETTINGS_CHOICE_STRIDE)?;
+    settings_choice_text(&read_utf8_c_string(choice, SETTINGS_CHOICE_STRIDE)?)
+}
+
+pub(crate) fn same_settings_row(
+    previous: &RecordPanelSpeechSnapshot,
+    current: &RecordPanelSpeechSnapshot,
+) -> bool {
+    current.kind == RecordPanelKind::Settings
+        && previous.kind == current.kind
+        && previous.root == current.root
+        && previous.context == current.context
+        && previous.selected == current.selected
+        && previous.record_id == current.record_id
+        && previous.label == current.label
+}
+
+/// The setting has changed but the row still shows the old choice.
+pub(crate) fn settings_text_is_behind(
+    previous: &RecordPanelSpeechSnapshot,
+    current: &RecordPanelSpeechSnapshot,
+) -> bool {
+    same_settings_row(previous, current)
+        && previous.value != current.value
+        && current.value_text.is_some()
+        && previous.value_text == current.value_text
+}
+
 pub(crate) unsafe fn build_settings_speech_snapshot(
     base: usize,
 ) -> Option<RecordPanelSpeechSnapshot> {
@@ -1322,6 +1397,7 @@ pub(crate) unsafe fn build_settings_speech_snapshot(
         read_u8(root.checked_add(SETTINGS_INCLUDE_FIRST_OPTION_OFFSET)?)? != 0;
     let setting_id = settings_config_id(page, selected, include_first_option);
     let value = setting_id.and_then(|setting_id| settings_value(base, setting_id));
+    let value_text = settings_value_text(source_record, setting_id, value);
 
     Some(RecordPanelSpeechSnapshot {
         kind: RecordPanelKind::Settings,
@@ -1338,6 +1414,7 @@ pub(crate) unsafe fn build_settings_speech_snapshot(
         description,
         setting_id,
         value,
+        value_text,
     })
 }
 
@@ -1369,6 +1446,7 @@ pub(crate) fn record_panel_speech_should_announce(
         || previous.description != current.description
         || previous.setting_id != current.setting_id
         || previous.value != current.value
+        || previous.value_text != current.value_text
 }
 
 pub(crate) fn append_record_panel_description(message: &mut String, description: &str) {
@@ -1387,23 +1465,22 @@ pub(crate) fn format_record_panel_speech(
     current: &RecordPanelSpeechSnapshot,
 ) -> String {
     if current.kind == RecordPanelKind::Settings {
-        let same_row = previous.is_some_and(|previous| {
-            previous.kind == current.kind
-                && previous.root == current.root
-                && previous.context == current.context
-                && previous.selected == current.selected
-                && previous.record_id == current.record_id
-                && previous.label == current.label
-        });
-        if same_row && previous.and_then(|snapshot| snapshot.value) != current.value {
-            return current
-                .value
-                .map(|value| format!("Value {}.", value))
-                .unwrap_or_else(|| "Value unavailable.".to_string());
+        if let Some(previous) = previous.filter(|previous| same_settings_row(previous, current)) {
+            let text = current
+                .value_text
+                .as_ref()
+                .filter(|_| !settings_text_is_behind(previous, current));
+            return match (text, current.value) {
+                (Some(text), _) => format!("{text}."),
+                (None, Some(value)) => format!("Value {value}."),
+                (None, None) => "Value unavailable.".to_string(),
+            };
         }
 
         let mut message = current.label.clone();
-        if let Some(value) = current.value {
+        if let Some(text) = &current.value_text {
+            message.push_str(&format!(", {text}"));
+        } else if let Some(value) = current.value {
             message.push_str(&format!(", value {}", value));
         }
         message.push_str(&format!(
@@ -1441,12 +1518,26 @@ pub(crate) unsafe fn poll_record_panel_speech(frame: u64) {
         };
         let Some(snapshot) = snapshot.as_ref() else {
             *last = None;
+            SETTINGS_TEXT_BEHIND_SINCE.store(0, Ordering::SeqCst);
             return;
         };
         if !record_panel_speech_should_announce(last.as_ref(), snapshot) {
             *last = Some(snapshot.clone());
+            SETTINGS_TEXT_BEHIND_SINCE.store(0, Ordering::SeqCst);
             return;
         }
+        if last
+            .as_ref()
+            .is_some_and(|last| settings_text_is_behind(last, snapshot))
+        {
+            let since = SETTINGS_TEXT_BEHIND_SINCE
+                .compare_exchange(0, frame, Ordering::SeqCst, Ordering::SeqCst)
+                .map_or_else(|since| since, |_| frame);
+            if frame.saturating_sub(since) < SETTINGS_TEXT_WAIT_FRAMES {
+                return;
+            }
+        }
+        SETTINGS_TEXT_BEHIND_SINCE.store(0, Ordering::SeqCst);
         let message = format_record_panel_speech(last.as_ref(), snapshot);
         *last = Some(snapshot.clone());
         message
@@ -1456,7 +1547,7 @@ pub(crate) unsafe fn poll_record_panel_speech(frame: u64) {
     };
     let spoken = speak(&message, true);
     log_line(&format!(
-        "record_panel_speak frame={} kind={} root=0x{:X} context={} context_count={} control=0x{:X} selected={} count={} source=0x{:X} catalog=0x{:X} record_id={} setting_id={:?} value={:?} label={:?} description={:?} text={:?} returned={}",
+        "record_panel_speak frame={} kind={} root=0x{:X} context={} context_count={} control=0x{:X} selected={} count={} source=0x{:X} catalog=0x{:X} record_id={} setting_id={:?} value={:?} value_text={:?} label={:?} description={:?} text={:?} returned={}",
         frame,
         record_panel_kind_name(snapshot.kind),
         snapshot.root,
@@ -1470,6 +1561,7 @@ pub(crate) unsafe fn poll_record_panel_speech(frame: u64) {
         snapshot.record_id,
         snapshot.setting_id,
         snapshot.value,
+        snapshot.value_text,
         snapshot.label,
         snapshot.description,
         message,

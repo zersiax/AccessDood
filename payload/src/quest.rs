@@ -633,6 +633,7 @@ pub(crate) unsafe fn build_quest_speech_snapshot(base: usize) -> Option<RecordPa
         description,
         setting_id: None,
         value: None,
+        value_text: None,
     })
 }
 

@@ -1387,6 +1387,7 @@ pub(crate) fn install_battle_skill_dispatch_hook() -> Result<(), String> {
 pub(crate) unsafe extern "system" fn hooked_battle_skill_dispatch(controller: usize, phase: u32) {
     let call = BATTLE_SKILL_DISPATCH_CALLS.fetch_add(1, Ordering::SeqCst) + 1;
     let previous = BATTLE_SKILL_CONTROLLER.swap(controller, Ordering::SeqCst);
+    BATTLE_SKILL_DISPATCH_FRAME.store(PRESENT_FRAMES.load(Ordering::SeqCst), Ordering::SeqCst);
     let original = BATTLE_SKILL_DISPATCH_TRAMPOLINE.load(Ordering::SeqCst);
     if original != 0 {
         let original_fn: BattleSkillDispatchFn = std::mem::transmute(original);
