@@ -131,6 +131,17 @@ fn subtitle_voice_index_distinguishes_real_voiced_and_unvoiced_dialogue() {
     )
     .is_empty());
     assert!(dialogue_voice_ids("There are mountains of requests!").is_empty());
+    // Lines with a screen shake, a sound effect or an awkward clip number.
+    assert_eq!(
+        dialogue_voice_ids("That's unreasonable. I'm outta here."),
+        &[100037]
+    );
+    assert_eq!(
+        dialogue_voice_ids("Hmmm...so the Demon General, huh? Heh, sounds fun."),
+        &[200055]
+    );
+    let voiced = dialogue_index().voiced.len();
+    assert!(voiced > 35_000, "only {voiced} voiced messages");
     assert!(dialogue_voice_ids("Unknown dynamically generated dialogue.").is_empty());
 }
 
@@ -152,11 +163,15 @@ fn subtitle_voice_reader_requires_matching_loaded_audio_and_audible_volume() {
         controller[..4].copy_from_slice(&0.0f32.to_le_bytes());
         assert!(!dialogue_voice_matches_controller(address, &[200125]));
         controller[..4].copy_from_slice(&1.0f32.to_le_bytes());
-        controller[0x28..0x2c].copy_from_slice(&1i32.to_le_bytes());
+        controller[0x28..0x2c].fill(0);
         assert!(!dialogue_voice_matches_controller(address, &[200125]));
         controller[0x28..0x2c].copy_from_slice(&2i32.to_le_bytes());
         entry[8..16].fill(0);
         assert!(!dialogue_voice_matches_controller(address, &[200125]));
+        // Still loading: it is about to play, unless it is another line's clip.
+        controller[0x28..0x2c].copy_from_slice(&1i32.to_le_bytes());
+        assert!(dialogue_voice_matches_controller(address, &[200125]));
+        assert!(!dialogue_voice_matches_controller(address, &[200126]));
         controller[8..16].fill(0);
         assert!(!dialogue_voice_matches_controller(address, &[200125]));
     }
@@ -1882,6 +1897,8 @@ fn innocent_shop_speech_tracks_items_and_exact_innocent_slots() {
         item_record: 0x30000,
         item_master: 0x40000,
         item_label: "Test Sword".to_string(),
+        browsing: false,
+        innocents: None,
         selection_stage: 0,
         slot_selected: 0,
         slot_count: 4,
@@ -1909,7 +1926,7 @@ fn innocent_shop_speech_tracks_items_and_exact_innocent_slots() {
     assert!(innocent_shop_speech_changed(&snapshot, &empty_slot));
     assert_eq!(
         format_innocent_shop_speech(Some(&snapshot), &empty_slot),
-        "Source selected: Gladiator 12, subdued, slot 1 of 4. Add bonus points to an item's ATK. Destination: Empty Innocent slot 2 of 4. Use A and D to choose a destination slot, then press K to move or swap; cancel to stop."
+        "Source selected: Gladiator 12, subdued, slot 1 of 4. Add bonus points to an item's ATK. Destination: Empty Innocent slot 2 of 4. Move up or down to a destination slot, then confirm to move or swap; cancel to stop."
     );
 
     let other_destination = InnocentShopSpeechSnapshot {
@@ -1918,7 +1935,7 @@ fn innocent_shop_speech_tracks_items_and_exact_innocent_slots() {
     };
     assert_eq!(
         format_innocent_shop_speech(Some(&empty_slot), &other_destination),
-        "Destination: Empty Innocent slot 3 of 4. Press K to move or swap."
+        "Destination: Empty Innocent slot 3 of 4. Confirm to move or swap."
     );
 
     let stage_only = InnocentShopSpeechSnapshot {
@@ -1928,7 +1945,7 @@ fn innocent_shop_speech_tracks_items_and_exact_innocent_slots() {
     assert!(innocent_shop_speech_changed(&snapshot, &stage_only));
     assert_eq!(
         format_innocent_shop_speech(Some(&snapshot), &stage_only),
-        "Source selected: Gladiator 12, subdued, slot 1 of 4. Add bonus points to an item's ATK. Destination: Gladiator 12, subdued, slot 1 of 4. Add bonus points to an item's ATK. Use A and D to choose a destination slot, then press K to move or swap; cancel to stop."
+        "Source selected: Gladiator 12, subdued, slot 1 of 4. Add bonus points to an item's ATK. Destination: Gladiator 12, subdued, slot 1 of 4. Add bonus points to an item's ATK. Move up or down to a destination slot, then confirm to move or swap; cancel to stop."
     );
 
     assert_eq!(
@@ -1974,16 +1991,18 @@ fn skill_shop_speech_is_concise_on_navigation_and_detailed_on_f12() {
             next_power_cost: Some(80),
             next_area_cost: Some(20),
             current_mana: 198,
+            power: [Some(100), Some(110), None],
             menu: None,
         }),
+        evility: None,
     };
     assert_eq!(
         format_skill_shop_speech(None, &snapshot, false),
-        "Killia. Strengthen Skill. Macrocosm, 2 of 5. Power enhancement +0. Next Power enhancement costs 80 Mana."
+        "Killia. Strengthen Skill. Macrocosm, 2 of 5. Power 100. Power enhancement +0. Next Power enhancement costs 80 Mana."
     );
     assert_eq!(
         format_skill_shop_speech(None, &snapshot, true),
-        "Killia. Strengthen Skill. Macrocosm, 2 of 5. Power enhancement +0. Next Power enhancement costs 80 Mana. Deals massive damage."
+        "Killia. Strengthen Skill. Macrocosm, 2 of 5. Power 100. Power enhancement +0. Next Power enhancement costs 80 Mana. Deals massive damage."
     );
 
     let next = SkillShopSpeechSnapshot {
@@ -1997,7 +2016,7 @@ fn skill_shop_speech_is_concise_on_navigation_and_detailed_on_f12() {
     };
     assert_eq!(
         format_skill_shop_speech(Some(&snapshot), &next, false),
-        "Rising Dragon, 3 of 5. Power enhancement +0. Next Power enhancement costs 80 Mana."
+        "Rising Dragon, 3 of 5. Power 100. Power enhancement +0. Next Power enhancement costs 80 Mana."
     );
 
     let converted = SkillShopSpeechSnapshot {
@@ -2012,11 +2031,37 @@ fn skill_shop_speech_is_concise_on_navigation_and_detailed_on_f12() {
         label: "Violence".to_string(),
         description: "Raises stats.".to_string(),
         enhancement: None,
+        evility: Some(SkillShopEvilityDetail {
+            mana: 250,
+            current_mana: 198,
+            slot_cost: Some(2),
+        }),
         ..snapshot
     };
     assert_eq!(
         format_skill_shop_speech(Some(&next), &converted, false),
-        "Killia. Convert Evility. Violence, 1 of 7."
+        "Killia, 198 Mana. Convert Evility. Violence. Gives 250 Mana. Slot cost 2. Raises stats. 1 of 7."
+    );
+    let learned = SkillShopSpeechSnapshot {
+        kind: SkillShopListKind::LearnEvility,
+        ..converted.clone()
+    };
+    let affordable = SkillShopSpeechSnapshot {
+        selected: 1,
+        evility: Some(SkillShopEvilityDetail {
+            mana: 198,
+            current_mana: 198,
+            slot_cost: None,
+        }),
+        ..learned.clone()
+    };
+    assert_eq!(
+        format_skill_shop_speech(Some(&affordable), &learned, false),
+        "Violence. Costs 250 Mana, not enough Mana. Slot cost 2. Raises stats. 1 of 7."
+    );
+    assert_eq!(
+        format_skill_shop_speech(Some(&learned), &affordable, false),
+        "Violence. Costs 198 Mana. Raises stats. 2 of 7."
     );
     assert_eq!(
         context_detail_provider_name(ContextDetailProvider::InnocentShop),
@@ -2050,6 +2095,7 @@ fn skill_shop_enhancement_choices_report_levels_costs_and_available_mana() {
             next_power_cost: Some(320),
             next_area_cost: Some(40),
             current_mana: 198,
+            power: [Some(120), Some(130), Some(110)],
             menu: Some(SkillShopEnhancementMenuSnapshot {
                 control: 0x23150,
                 selected,
@@ -2058,17 +2104,18 @@ fn skill_shop_enhancement_choices_report_levels_costs_and_available_mana() {
                     .to_string(),
             }),
         }),
+        evility: None,
     };
 
     let strengthen = snapshot_for(0);
     assert_eq!(
         format_skill_shop_speech(None, &strengthen, false),
-        "Killia. Strengthen Skill. Fire. Strengthen Power, 1 of 3. Power enhancement +2 to +3. Costs 320 Mana. 198 Mana available. Insufficient Mana."
+        "Killia. Strengthen Skill. Fire. Strengthen Power, 1 of 3. Power enhancement +2 to +3. Power 120 to 130. Costs 320 Mana. 198 Mana available. Insufficient Mana."
     );
     let weaken = snapshot_for(1);
     assert_eq!(
         format_skill_shop_speech(Some(&strengthen), &weaken, false),
-        "Weaken Power, 2 of 3. Power enhancement +2 to +1. No Mana cost."
+        "Weaken Power, 2 of 3. Power enhancement +2 to +1. Power 120 to 110. No Mana cost."
     );
     let area = snapshot_for(2);
     assert_eq!(
@@ -4980,29 +5027,31 @@ fn battle_command_help_maps_every_known_command_variant() {
 }
 
 #[test]
-fn battle_main_menu_uses_context_help_before_index_fallbacks() {
+fn battle_main_menu_names_every_entry_in_any_language() {
     let cases = [
         (0, "Commence assigned actions.", "Execute"),
         (1, "End your turn.", "End Turn"),
+        (2, "\u{FF1F}\u{FF1F}\u{FF1F}\u{FF1F}", "Locked option"),
+        (2, "", "Locked option"),
+        (
+            2,
+            "Take a look at the current Netherworld.",
+            "Netherworld. Take a look at the current Netherworld.",
+        ),
         (3, "View units on map.", "Character List"),
-        (2, "View bonuses you will gain from this map.", "Bonus List"),
-        (4, "Displays useful battle techniques.", "Help"),
-        (5, "Adjust game settings.", "Settings"),
-        (6, "Give up this battle.", "Give Up"),
-        (7, "Geo Effects", "Geo Effects"),
+        (4, "Afficher les bonus.", "Bonus List"),
+        (5, "Displays useful battle techniques.", "Help"),
+        (6, "Finish battle on this map.", "Give Up"),
+        (7, "", "Settings"),
     ];
-
     for (selected, help, expected) in cases {
         assert_eq!(
             battle_main_menu_accessible_label(selected, help).as_deref(),
             Some(expected)
         );
     }
-    assert_eq!(
-        battle_main_menu_accessible_label(3, "").as_deref(),
-        Some("Option 4")
-    );
     assert_eq!(battle_main_menu_accessible_label(8, ""), None);
+    assert_eq!(battle_main_menu_accessible_label(-1, ""), None);
 }
 
 #[test]
@@ -6653,6 +6702,7 @@ fn strategy_assembly_room_senators_cycle_and_report_captured_grid_positions() {
         class_name: "Shooter".to_string(),
         viewpoint: Some(-12),
         viewpoint_label: "Strongly Against".to_string(),
+        preference_text: "Prefers: Swords".to_string(),
         sleeping: false,
         drunk: false,
         speakers_active: false,
@@ -6685,7 +6735,7 @@ fn strategy_assembly_room_senators_cycle_and_report_captured_grid_positions() {
     );
     assert_eq!(
         format_strategy_assembly_room_actor_selection(&actors[0], 0, actors.len()),
-        "Sen. Drill Shot, Shooter. Likely vote: Strongly Against. Base yes chance about 38 percent. Suggested bribe priority: high. Room grid 14, 8, 1 of 2. Press F12 to open this senator's bribe items."
+        "Sen. Drill Shot, Shooter. Strongly Against, about 38 percent yes. Prefers: Swords. 1 of 2."
     );
     let affected = StrategyAssemblyRoomActor {
         sleeping: true,
@@ -6888,28 +6938,10 @@ fn strategy_assembly_room_viewpoint_matches_the_games_display_and_vote_bands() {
     assert_eq!(strategy_assembly_room_base_yes_chance(-120), 2);
     assert_eq!(strategy_assembly_room_base_yes_chance(0), 50);
     assert_eq!(strategy_assembly_room_base_yes_chance(120), 97);
-    assert_eq!(strategy_assembly_room_bribe_priority(4), "high");
-    assert_eq!(strategy_assembly_room_bribe_priority(5), "medium");
-    assert_eq!(strategy_assembly_room_bribe_priority(25), "medium");
-    assert_eq!(strategy_assembly_room_bribe_priority(26), "low");
 }
 
 #[test]
 fn strategy_assembly_bribe_reactions_match_the_native_interest_calculation() {
-    assert!(strategy_assembly_bribe_candidate_matches(
-        STRATEGY_ASSEMBLY_ROOM_BRIBE_ITEM_STATE,
-        0xA0C8,
-        0xA0C8,
-        35,
-        35
-    ));
-    assert!(!strategy_assembly_bribe_candidate_matches(
-        STRATEGY_ASSEMBLY_ROOM_BRIBE_ITEM_STATE,
-        0xA0C8,
-        0xA0C8,
-        35,
-        34
-    ));
     assert_eq!(strategy_assembly_bribe_item_category(9), 8);
     assert_eq!(strategy_assembly_bribe_item_category(22), 0x14);
     assert_eq!(strategy_assembly_bribe_item_category(27), 0x14);
@@ -6964,11 +6996,11 @@ fn strategy_assembly_bribe_reactions_match_the_native_interest_calculation() {
     assert_eq!(STRATEGY_ASSEMBLY_BRIBE_REACTION_STRING_IDS[12], 0x2CD2);
     assert_eq!(
         format_strategy_assembly_bribe_delta(-3),
-        " Expected viewpoint change: minus 3."
+        " Opinion minus 3."
     );
     assert_eq!(
         format_strategy_assembly_bribe_delta(10),
-        " Expected viewpoint change: plus 10."
+        " Opinion plus 10."
     );
     assert_eq!(
         format_strategy_assembly_drunk_bribe_deltas(15, -10),
@@ -7055,7 +7087,7 @@ fn strategy_assembly_room_manual_actions_and_payment_are_fully_spoken() {
         selected_digit: 3,
         approval_rate: Some(68),
         label: "Pay Asked Amount".to_string(),
-        approval_label: "Approval Rate".to_string(),
+        approval_label: "Approval Rate: %3d％".to_string(),
     };
     assert_eq!(
         format_strategy_assembly_room_action_speech(None, &payment),
@@ -7069,7 +7101,7 @@ fn strategy_assembly_room_manual_actions_and_payment_are_fully_spoken() {
         selected_digit: 3,
         approval_rate: Some(74),
         label: "Pay Asked Amount".to_string(),
-        approval_label: "Approval Rate".to_string(),
+        approval_label: "Approval Rate: %3d％".to_string(),
     };
     assert_eq!(
         format_strategy_assembly_room_action_speech(Some(&payment), &changed_amount),
@@ -7083,7 +7115,7 @@ fn strategy_assembly_room_manual_actions_and_payment_are_fully_spoken() {
         selected_digit: 2,
         approval_rate: Some(74),
         label: "Pay Asked Amount".to_string(),
-        approval_label: "Approval Rate".to_string(),
+        approval_label: "Approval Rate: %3d％".to_string(),
     };
     assert_eq!(
         format_strategy_assembly_room_action_speech(Some(&changed_amount), &changed_digit),
@@ -7156,4 +7188,477 @@ fn function_key_press_survives_another_program_using_up_the_tap_bit() {
     assert!(function_key_edge(false, 0x0001));
     assert!(!function_key_edge(true, 0x8001));
     assert!(!function_key_edge(false, 0));
+}
+
+#[test]
+fn strategy_assembly_room_states_match_the_menus_they_show() {
+    assert_eq!(STRATEGY_ASSEMBLY_ROOM_REJECTION_MENU_STATE, 9);
+    assert_eq!(STRATEGY_ASSEMBLY_ROOM_PAYMENT_STATE, 12);
+    assert_eq!(
+        STRATEGY_ASSEMBLY_BILL_CONTROL_OFFSET - STRATEGY_ASSEMBLY_LAYOUT_SHIFT,
+        0xBD98
+    );
+    assert_eq!(
+        STRATEGY_ASSEMBLY_CHARACTER_CONTROL_OFFSET - STRATEGY_ASSEMBLY_LAYOUT_SHIFT,
+        0xA0
+    );
+    assert_eq!(
+        strategy_assembly_approval_text("Approval Rate: %3d％", 7),
+        "Approval Rate: 7 percent"
+    );
+    assert_eq!(
+        strategy_assembly_approval_text("Proba de vote : %3d ％", 7),
+        "Proba de vote : 7 percent"
+    );
+}
+
+#[test]
+fn assembly_screens_describe_rows_the_room_and_the_vote() {
+    assert_eq!(
+        format_assembly_row(Some("Which one?"), "Must Have!", 0, 3, "Current sub class"),
+        "Which one? Must Have!, 1 of 3. Current sub class."
+    );
+    let mut message = String::new();
+    push_sentence(&mut message, "Must Have!");
+    push_sentence(&mut message, "");
+    push_sentence(&mut message, "Opinion plus 10");
+    assert_eq!(message, "Must Have! Opinion plus 10.");
+    assert_eq!(
+        format_assembly_room_greeting(Some("Good Stuff"), &[-50, -5, 0, 4, 5]),
+        "Assembly room. Bill: Good Stuff. 5 senators: 1 leaning yes, 2 leaning no, 2 undecided. F11 goes through the senators, F12 opens the gift list for the chosen one, I opens the vote menu."
+    );
+    assert_eq!(
+        format_assembly_vote_result(
+            AssemblyVoteResult {
+                passed: false,
+                yes_power: 120,
+                yes_count: 1,
+                no_power: 900,
+                no_count: 12,
+            },
+            "Good Stuff has been denied..."
+        ),
+        "Good Stuff has been denied... Yes: 120 votes from 1 senator. No: 900 votes from 12 senators."
+    );
+    assert_eq!(
+        format_assembly_gift_result("Sen. Drill Shot", 12, "In Favor Of"),
+        "Sen. Drill Shot is now In Favor Of, about 62 percent yes."
+    );
+}
+
+#[test]
+fn strategy_assembly_late_help_text_does_not_repeat_the_bill() {
+    let row = StrategyAssemblySpeechSnapshot {
+        root: 0x10000,
+        state: STRATEGY_ASSEMBLY_BILL_LIST_STATE,
+        control: 0x20000,
+        selected: 0,
+        count: 12,
+        record: 0x30000,
+        record_id: 42,
+        status_code: 0,
+        label: "Stronger Enemies".to_string(),
+        description: String::new(),
+        cost: 50,
+        current_mana: Some(400),
+    };
+    let described = StrategyAssemblySpeechSnapshot {
+        description: "Raises enemy strength".to_string(),
+        ..row.clone()
+    };
+    assert_eq!(
+        format_strategy_assembly_speech(Some(&row), &described),
+        "Raises enemy strength."
+    );
+    let missing = StrategyAssemblySpeechSnapshot {
+        status_code: 0x0C,
+        ..row
+    };
+    assert!(format_strategy_assembly_speech(None, &missing)
+        .contains("You don't have the required items."));
+}
+
+#[test]
+fn evility_descriptions_include_their_numbers() {
+    assert_eq!(
+        fill_evility_description("ATK +%d％ for %d turns", [10, 3]).as_deref(),
+        Some("ATK +10% for 3 turns")
+    );
+    assert_eq!(
+        fill_evility_description("Prevents poison", [0, 0]).as_deref(),
+        Some("Prevents poison")
+    );
+    assert_eq!(fill_evility_description("%d %d %d", [1, 2]), None);
+    assert_eq!(fill_evility_description("Uses %s", [1, 2]), None);
+}
+
+#[test]
+fn innocent_shop_reads_every_innocent_while_browsing_items() {
+    let innocent = |name: &str, value, subdued| ItemInnocentDetail {
+        name: name.to_string(),
+        value,
+        subdued,
+    };
+    let browsing = InnocentShopSpeechSnapshot {
+        root: 0x10000,
+        manager: 0x20000,
+        control: 0x20030,
+        item_selected: 4,
+        item_count: 47,
+        physical_index: 4,
+        item_record: 0x30000,
+        item_master: 0x40000,
+        item_label: "Wave Spear".to_string(),
+        browsing: true,
+        innocents: Some(vec![
+            innocent("Sentry", 1, false),
+            innocent("Gladiator", 12, true),
+        ]),
+        selection_stage: 0,
+        slot_selected: -1,
+        slot_count: 4,
+        innocent_id: 0,
+        innocent_name: None,
+        innocent_value: None,
+        subdued: None,
+        innocent_description: None,
+    };
+    assert_eq!(
+        format_innocent_shop_speech(None, &browsing),
+        "Wave Spear. 2 of 4 Innocent slots filled: Sentry 1, not subdued; Gladiator 12, subdued. 5 of 47."
+    );
+    let slots = InnocentShopSpeechSnapshot {
+        browsing: false,
+        slot_selected: 2,
+        ..browsing.clone()
+    };
+    assert!(innocent_shop_speech_changed(&browsing, &slots));
+    assert_eq!(
+        format_innocent_shop_speech(Some(&browsing), &slots),
+        "Choose an Innocent slot. Empty Innocent slot 3 of 4."
+    );
+    assert_eq!(format_item_innocents(0, None), "No Innocent slots.");
+    assert_eq!(
+        format_item_innocents(1, Some(&[])),
+        "1 Innocent slot, all empty."
+    );
+    assert_eq!(format_item_innocents(4, None), "4 Innocent slots.");
+}
+
+#[test]
+fn innocent_warehouse_reads_rows_and_moves() {
+    let row = InnocentWarehouseRow {
+        moving: false,
+        source: None,
+        selected: 2,
+        count: 256,
+        label: "Dietician 40, subdued".to_string(),
+        description: Some("Add bonus points to an item's HP.".to_string()),
+    };
+    assert_eq!(
+        format_warehouse_row(None, &row),
+        "Innocent Warehouse. Dietician 40, subdued. Add bonus points to an item's HP. 3 of 256."
+    );
+    let moving = InnocentWarehouseRow {
+        moving: true,
+        source: Some("Sentry 1, subdued".to_string()),
+        label: "Empty slot".to_string(),
+        description: None,
+        ..row.clone()
+    };
+    assert_eq!(
+        format_warehouse_row(Some(&row), &moving),
+        "Moving Sentry 1, subdued. Choose where it goes and confirm, or cancel to stop. Empty slot. 3 of 256."
+    );
+    assert!(format_warehouse_row(Some(&moving), &row).starts_with("Move selection ended."));
+}
+
+#[test]
+fn skill_shop_view_reports_only_real_changes() {
+    let view = SkillShopView {
+        state: SKILL_SHOP_LEARN_EVILITY_STATE,
+        character: 0x20000,
+        category: 0,
+        sorted_by_cost: false,
+        page: 0,
+        empty: false,
+    };
+    let none = SkillShopViewChange::default();
+    assert_eq!(skill_shop_view_change(None, &view, false), none);
+    assert_eq!(skill_shop_view_change(Some(&view), &view, false), none);
+
+    let empty = SkillShopView {
+        category: 17,
+        empty: true,
+        ..view.clone()
+    };
+    let change = skill_shop_view_change(Some(&view), &empty, false);
+    assert!(change.category && !change.empty && !change.page);
+    assert!(skill_shop_view_change(Some(&empty), &empty, false).empty);
+    assert_eq!(skill_shop_view_change(Some(&empty), &empty, true), none);
+
+    let page = SkillShopView {
+        state: 4,
+        page: 1,
+        category: 5,
+        ..view.clone()
+    };
+    assert_eq!(skill_shop_view_change(Some(&view), &page, false), none);
+    let turned = SkillShopView {
+        page: 2,
+        ..page.clone()
+    };
+    assert!(skill_shop_view_change(Some(&page), &turned, false).page);
+
+    assert_eq!(skill_shop_category_string_id(16), Some(0x312B));
+    assert_eq!(skill_shop_category_string_id(17), Some(0x312F));
+    assert_eq!(skill_shop_category_string_id(18), Some(0x312C));
+    assert_eq!(skill_shop_category_string_id(19), None);
+}
+
+#[test]
+fn character_evilities_separate_equipped_from_owned() {
+    let names = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        format_character_evilities(
+            &names(&["Cool Head"]),
+            &names(&["Fatal Hit", "Violence"]),
+            &names(&["Muscle Increase"])
+        ),
+        "Unique Evilities: Cool Head. Equipped common Evilities: Fatal Hit; Violence. Also owns 1, not equipped: Muscle Increase."
+    );
+    assert_eq!(
+        format_character_evilities(&[], &[], &[]),
+        "Unique Evilities: none. Equipped common Evilities: none. No other Evilities owned."
+    );
+}
+
+#[test]
+fn equipped_evilities_come_from_the_character_record() {
+    let mut record = vec![0u8; 0x3000];
+    let mut put = |offset: usize, value: i16| {
+        record[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+    };
+    put(0x2EFA, 2);
+    put(0x2EEE, 7);
+    put(0x2EF0, -1);
+    put(0x2F2C, 1);
+    put(0x2EFC, 13);
+    put(0x2F2E, 2);
+    put(0x2F10, 13);
+    put(0x2F12, 21);
+    assert_eq!(
+        unsafe { equipped_evilities(record.as_ptr() as usize) },
+        Some((vec![7], vec![13, 21]))
+    );
+}
+
+#[test]
+fn scene_lines_name_the_highlighted_portrait() {
+    let show = |slot, portrait| SkitCommand {
+        kind: 0,
+        slot,
+        portrait,
+        speaker: 0,
+    };
+    let highlight = |speaker| SkitCommand {
+        kind: 0x0B,
+        speaker,
+        ..SkitCommand::default()
+    };
+    let text = SkitCommand {
+        kind: 1,
+        ..SkitCommand::default()
+    };
+    let wait = SkitCommand {
+        kind: 0x0E,
+        ..SkitCommand::default()
+    };
+    let script = [
+        show(21, -100),
+        show(22, 200),
+        highlight(22),
+        text,
+        text,
+        wait,
+        show(21, 130),
+        highlight(21),
+        text,
+        wait,
+        highlight(-1),
+        text,
+        wait,
+        show(3, 1200),
+        SkitCommand {
+            kind: 0x10,
+            ..show(51, 0)
+        },
+        highlight(21),
+        highlight(93),
+        text,
+        wait,
+    ];
+    let at = |end| skit_speakers(end, |index| script.get(index).copied());
+    assert!(at(3).is_empty());
+    assert_eq!(at(6), vec![2]);
+    assert_eq!(at(8), vec![2]);
+    assert_eq!(at(10), vec![1]);
+    assert!(at(13).is_empty());
+    assert_eq!(at(19), vec![1, 12]);
+    assert_eq!(skit_cast_character(2), Some(40));
+    assert_eq!(skit_cast_character(13), None);
+    assert_eq!(
+        format_spoken_line(Some("Seraphina"), "One third..."),
+        "Seraphina: One third..."
+    );
+    assert_eq!(format_spoken_line(None, "One third..."), "One third...");
+}
+
+#[test]
+fn a_hub_activation_fails_only_when_the_player_keeps_walking() {
+    assert_eq!(hub_activation_failed(0, true), None);
+    assert_eq!(hub_activation_failed(5, false), Some(false));
+    assert_eq!(hub_activation_failed(89, true), None);
+    assert_eq!(hub_activation_failed(90, true), Some(true));
+}
+
+#[test]
+fn an_empty_equipment_list_warns_that_confirm_takes_the_item_off() {
+    let mut snapshot = EquipmentSpeechSnapshot {
+        root: 0,
+        slot: 3,
+        item_id: 1202,
+        label: "Pot Lid".to_string(),
+    };
+    assert_eq!(
+        empty_equipment_list_message("Armor 2", &snapshot),
+        "Armor 2. You have nothing else to equip here. Confirm takes off Pot Lid."
+    );
+    snapshot.item_id = 0;
+    assert_eq!(
+        empty_equipment_list_message("Armor 2", &snapshot),
+        "Armor 2. You have nothing to equip here."
+    );
+}
+
+#[test]
+fn equipment_comparison_reads_only_what_changes() {
+    let current = CharacterStatusDetail {
+        name: "Seraphina".to_string(),
+        class_name: None,
+        level: 4,
+        current_hp: 55,
+        current_sp: 12,
+        stats: [93, 29, 53, 20, 23, 35, 36, 49],
+        movement: [5, 20, 1, 5, 3, 16],
+        elemental_resistances: [-25, 50, 0, 0],
+        weapon_resistances: [0; 8],
+        weapon_masteries: Vec::new(),
+        aptitudes: [100; 8],
+        equipment: Vec::new(),
+    };
+    let mut preview = current.clone();
+    assert_eq!(equipment_stat_changes(&current, &preview), None);
+    preview.current_hp = 40;
+    preview.stats[3] = 24;
+    preview.stats[7] = 47;
+    preview.movement[0] = 6;
+    preview.movement[5] = 21;
+    preview.elemental_resistances[0] = 5;
+    preview.weapon_resistances[7] = -10;
+    assert_eq!(
+        equipment_stat_changes(&current, &preview).as_deref(),
+        Some(
+            "DEF 20 to 24, SPD 49 to 47, move 5 to 6, critical 16 to 21 percent, \
+             fire resistance minus 25 to 5 percent, monster resistance 0 to minus 10 percent"
+        )
+    );
+}
+
+#[test]
+fn every_opened_equipment_list_is_read_even_with_the_same_item() {
+    let focus = |slot, selected| {
+        Some(EquipmentListFocus {
+            root: 1,
+            slot,
+            worn_id: 5,
+            item: Some((9, selected, 2)),
+        })
+    };
+    let mut watch = EquipmentListWatch::default();
+    let mut spoken =
+        |focus: Option<EquipmentListFocus>| (0..5).filter(|_| watch.observe(focus.clone())).count();
+    assert_eq!(spoken(None), 0);
+    assert_eq!(spoken(focus(3, 0)), 1);
+    assert_eq!(spoken(focus(3, 0)), 0);
+    assert_eq!(spoken(focus(3, 1)), 1);
+    assert_eq!(spoken(None), 0);
+    assert_eq!(spoken(focus(3, 1)), 1);
+    assert_eq!(spoken(focus(4, 1)), 1);
+}
+
+#[test]
+fn interrogation_methods_and_results_are_described() {
+    let kevin = |sp| PrisonerSummary {
+        name: "Kevin".to_string(),
+        sp,
+        max_sp: 40,
+    };
+    assert_eq!(prisoner_sp_note(&kevin(34)), "SP 34 of 40");
+    assert_eq!(prisoner_sp_note(&kevin(0)), "Already interrogated");
+    assert_eq!(method_stat(3), Some(("DEF", 3)));
+    assert_eq!(method_stat(2), None);
+    assert_eq!(
+        method_note(
+            Some("Whip"),
+            Some(("DEF", Some(("Kevin", 20)))),
+            Some("Call me Madam Seraphina!")
+        ),
+        "Whip. Against DEF, Kevin has 20. Call me Madam Seraphina!"
+    );
+    assert_eq!(method_note(None, Some(("HP", None)), None), "Against HP.");
+    assert_eq!(
+        result_message(&[kevin(34)], 4),
+        "Kevin, SP 34 of 40. 4 interrogations left."
+    );
+    assert_eq!(
+        result_message(&[kevin(0)], 0),
+        "Kevin, SP 0 of 40. Interrogation complete. No interrogations left. Fight a battle to get more."
+    );
+}
+
+#[test]
+fn interrogation_result_waits_for_the_games_message() {
+    let mut watch = ResultWatch::default();
+    let due = |watch: &mut ResultWatch, frames: std::ops::Range<u64>, attempts, sp| {
+        frames
+            .filter(|frame| watch.observe(*frame, attempts, sp))
+            .collect::<Vec<_>>()
+    };
+    assert!(due(&mut watch, 0..500, 5, 40).is_empty());
+    assert!(due(&mut watch, 500..600, 4, 40).is_empty());
+    assert_eq!(due(&mut watch, 600..2_000, 4, 34), vec![710]);
+    assert_eq!(due(&mut watch, 2_000..3_000, 3, 34), vec![2_400]);
+}
+
+#[test]
+fn a_repeated_notice_is_only_an_echo_for_a_moment() {
+    let millis = Duration::from_millis;
+    assert!(notice_is_echo(true, Some(millis(300))));
+    assert!(!notice_is_echo(true, Some(millis(5_000))));
+    assert!(!notice_is_echo(true, None));
+    assert!(!notice_is_echo(false, Some(millis(300))));
+}
+
+#[test]
+fn explanation_rows_lose_their_bullet_and_odd_letter() {
+    assert_eq!(
+        format_generic_menu_speech("\u{30FB}Make Citi}en", 3, 6, None),
+        "Make Citizen, 4 of 6"
+    );
 }

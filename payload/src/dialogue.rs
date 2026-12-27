@@ -72,10 +72,28 @@ pub(crate) struct DialogueLineGroup {
 }
 
 pub(crate) fn subtitle_speech_state() -> &'static Mutex<SubtitleSpeechState> {
-    SUBTITLE_SPEECH_STATE.get_or_init(|| Mutex::new(SubtitleSpeechState::new()))
+    SUBTITLE_SPEECH_STATE.get_or_init(|| {
+        let mut state = SubtitleSpeechState::new();
+        state.enabled = settings::load_voiced_subtitles(&module_dir());
+        log_line(&format!("voiced subtitles enabled={}", state.enabled));
+        Mutex::new(state)
+    })
+}
+
+static DIALOGUE_SPEAKER: Mutex<Option<String>> = Mutex::new(None);
+
+/// Queues a line together with the name of the character who says it.
+pub(crate) fn queue_speaker_line(speaker: Option<String>, message: String, voiced: bool) {
+    queue_dialogue_speech(message, voiced);
+    if let Ok(mut pending) = DIALOGUE_SPEAKER.lock() {
+        *pending = speaker;
+    }
 }
 
 pub(crate) fn queue_dialogue_speech(message: String, voiced: bool) {
+    if let Ok(mut speaker) = DIALOGUE_SPEAKER.lock() {
+        *speaker = None;
+    }
     if let Ok(mut state) = subtitle_speech_state().lock() {
         state.pending = Some((message, voiced));
     }
@@ -100,16 +118,37 @@ pub(crate) unsafe fn dialogue_has_matching_voice(message: &str) -> bool {
     else {
         return false;
     };
-    dialogue_voice_matches_controller(controller, ids)
+    let voiced = dialogue_voice_matches_controller(controller, ids);
+    if !voiced {
+        // The line has a clip in the game's files that isn't playing now.
+        let channels = [0, 1].map(|channel| {
+            (
+                read_i32(controller.saturating_add(0x28 + channel * 4)),
+                read_usize(controller.saturating_add(8 + channel * 16))
+                    .filter(|entry| *entry >= 0x10000)
+                    .and_then(|entry| read_u32(entry.saturating_add(0x10))),
+            )
+        });
+        log_line(&format!(
+            "dialogue_voice_unconfirmed frame={} clips={:?} volume={:?} channels={:?}",
+            PRESENT_FRAMES.load(Ordering::SeqCst),
+            ids,
+            read_f32_scalar_at(controller),
+            channels
+        ));
+    }
+    voiced
 }
 
 pub(crate) unsafe fn dialogue_voice_matches_controller(controller: usize, ids: &[u32]) -> bool {
-    // If voices are muted or the clip has not loaded, preserve text narration.
+    // If voices are muted or another clip is playing, preserve text narration.
     if !read_f32_scalar_at(controller).is_some_and(|volume| volume.is_finite() && volume > 0.0) {
         return false;
     }
     (0..2).any(|channel| {
-        if read_i32(controller.saturating_add(0x28 + channel * 4)) != Some(2) {
+        // 1: the clip is still loading and plays as soon as it is ready.
+        let state = read_i32(controller.saturating_add(0x28 + channel * 4));
+        if !matches!(state, Some(1 | 2)) {
             return false;
         }
         let Some(entry) = read_usize(controller.saturating_add(8 + channel * 16))
@@ -118,8 +157,12 @@ pub(crate) unsafe fn dialogue_voice_matches_controller(controller: usize, ids: &
             return false;
         };
         read_usize(entry).is_some_and(|resource| resource >= 0x10000)
-            && read_usize(entry.saturating_add(8)).is_some_and(|playback| playback >= 0x10000)
-            && read_u32(entry.saturating_add(0x10)).is_some_and(|id| ids.contains(&id))
+            && (state == Some(1)
+                || read_usize(entry.saturating_add(8)).is_some_and(|playback| playback >= 0x10000))
+            && read_u32(entry.saturating_add(0x10)).is_some_and(|clip| {
+                ids.iter()
+                    .any(|id| dialogue_voice::clip_plays_line(clip, *id))
+            })
     })
 }
 
@@ -142,6 +185,11 @@ pub(crate) fn drain_dialogue_speech() {
         ));
         return;
     }
+    let speaker = DIALOGUE_SPEAKER
+        .lock()
+        .ok()
+        .and_then(|mut speaker| speaker.take());
+    let message = format_spoken_line(speaker.as_deref(), &message);
     let spoken = speak(&message, true);
     if spoken {
         LAST_SPEECH_WAS_VOICED_DIALOGUE.store(voiced, Ordering::SeqCst);
@@ -217,7 +265,8 @@ pub(crate) fn process_skit_dialogue_groups(
         }
     }
     if let Some(message) = announcement {
-        queue_dialogue_speech(message, false);
+        let speaker = unsafe { skit_speaker_name(base) };
+        queue_speaker_line(speaker, message, false);
     }
 }
 
@@ -306,12 +355,13 @@ const EVENT_DIALOGUE_ROWS: usize = 0xA832;
 
 static EVENT_DIALOGUE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-pub(crate) unsafe fn running_event_dialogue(module: usize) -> Option<usize> {
+pub(crate) unsafe fn running_event_manager(module: usize) -> Option<usize> {
     let manager = read_usize(module.checked_add(EVENT_MANAGER_PTR_OFFSET)?)?;
-    if manager < 0x10000 || read_i32(manager.checked_add(EVENT_RUNNING)?)? == 0 {
-        return None;
-    }
-    manager.checked_add(EVENT_DIALOGUE_ROWS)
+    (manager >= 0x10000 && read_i32(manager.checked_add(EVENT_RUNNING)?)? != 0).then_some(manager)
+}
+
+pub(crate) unsafe fn running_event_dialogue(module: usize) -> Option<usize> {
+    running_event_manager(module)?.checked_add(EVENT_DIALOGUE_ROWS)
 }
 
 unsafe fn follow_event_dialogue(frame: u64) {
@@ -323,6 +373,7 @@ unsafe fn follow_event_dialogue(frame: u64) {
         return;
     };
     if !EVENT_DIALOGUE_ACTIVE.swap(true, Ordering::SeqCst) {
+        note_dialogue_event_start(frame);
         // A new event may open with the line that was spoken last.
         if let Ok(mut state) = active_dialogue_state().lock() {
             *state = ActiveDialogueState::empty();
@@ -397,7 +448,11 @@ pub(crate) unsafe fn poll_active_dialogue_state(frame: u64) {
     drop(state);
     if let Some(message) = announcement {
         let voiced = dialogue_has_matching_voice(&message);
-        queue_dialogue_speech(message, voiced);
+        let speaker = module_base()
+            .ok()
+            .filter(|_| EVENT_DIALOGUE_ACTIVE.load(Ordering::SeqCst))
+            .and_then(|base| event_speaker_name(base));
+        queue_speaker_line(speaker, message, voiced);
     }
 }
 

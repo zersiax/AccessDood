@@ -124,6 +124,8 @@ pub(crate) const EVILITY_RECORD_LANGUAGE_STRIDE: usize = 0x04;
 
 pub(crate) const EVILITY_RECORD_SLOT_COST_OFFSET: usize = 0x18;
 
+pub(crate) const EVILITY_RECORD_NUMBERS_OFFSET: usize = 0x38;
+
 pub(crate) const EVILITY_MANAGEMENT_MAIN_MENU_STATE_OFFSET: usize = 0x14;
 
 pub(crate) const EVILITY_MANAGEMENT_MAIN_MENU_ACTIVE_STATE: i32 = 8;
@@ -649,10 +651,7 @@ pub(crate) unsafe fn evility_record_name(module: usize, evility_id: u32) -> Opti
     )
 }
 
-pub(crate) unsafe fn evility_record_description_template(
-    module: usize,
-    evility_id: u32,
-) -> Option<String> {
+pub(crate) unsafe fn evility_record_description(module: usize, evility_id: u32) -> Option<String> {
     let record = evility_record(module, evility_id)?;
     evility_record_text(
         module,
@@ -660,7 +659,26 @@ pub(crate) unsafe fn evility_record_description_template(
         EVILITY_RECORD_DESCRIPTION_BASE_OFFSET,
         STATUS_PAGE_DESCRIPTION_LEN,
     )
-    .filter(|description| !description.contains('%'))
+    .and_then(|template| {
+        let mut numbers = [0; 2];
+        for (index, number) in numbers.iter_mut().enumerate() {
+            *number = read_i32(record + EVILITY_RECORD_NUMBERS_OFFSET + index * 4)?;
+        }
+        fill_evility_description(&template, numbers)
+    })
+}
+
+/// Puts an Evility's numbers in its description. Text with any other
+/// placeholder is left out rather than read wrongly.
+pub(crate) fn fill_evility_description(template: &str, numbers: [i32; 2]) -> Option<String> {
+    let mut numbers = numbers.into_iter();
+    let mut parts = template.split("%d");
+    let mut description = parts.next()?.to_string();
+    for part in parts {
+        description.push_str(&numbers.next()?.to_string());
+        description.push_str(part);
+    }
+    (!description.contains('%')).then(|| description.replace('％', "%"))
 }
 
 pub(crate) unsafe fn evility_record_slot_cost(module: usize, evility_id: u32) -> Option<i32> {
@@ -1497,7 +1515,7 @@ pub(crate) unsafe fn evility_management_message(
         row.push_str(&format!(", slot cost {}", cost));
     }
     sections.push(row);
-    if let Some(description) = evility_record_description_template(module, snapshot.evility_id) {
+    if let Some(description) = evility_record_description(module, snapshot.evility_id) {
         sections.push(description);
     }
     Some(status_page_sections_message(sections))

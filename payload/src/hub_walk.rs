@@ -1311,6 +1311,12 @@ pub(crate) unsafe fn game_has_focus() -> bool {
         && process == GetCurrentProcessId()
 }
 
+/// Whether the player was still free to walk around a moment ago.
+pub(crate) fn free_walk_is_current(frame: u64) -> bool {
+    let last = LAST_FREE_WALK_FRAME.load(Ordering::SeqCst);
+    last != 0 && frame.saturating_sub(last) <= HEARTBEAT_FRAMES
+}
+
 pub(crate) unsafe fn poll_hub_walk(frame: u64) {
     let Ok(module) = module_base() else {
         return;

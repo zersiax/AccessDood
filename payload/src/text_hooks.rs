@@ -125,6 +125,16 @@ pub(crate) static TEXT_QUEUE_CALLS: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) static TEXT_QUEUE_LAST_SPOKEN_HASH: AtomicU64 = AtomicU64::new(0);
 
+/// When the notice behind `TEXT_QUEUE_LAST_SPOKEN_HASH` was last seen.
+static NOTICE_LAST_SEEN: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The same words again after this long are a new message, not an echo.
+const NOTICE_ECHO_MILLIS: u64 = 1_500;
+
+pub(crate) fn notice_is_echo(same_text: bool, since_last: Option<Duration>) -> bool {
+    same_text && since_last.is_some_and(|since| since < Duration::from_millis(NOTICE_ECHO_MILLIS))
+}
+
 pub(crate) static NOTICE_ENQUEUE_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) static NOTICE_ENQUEUE_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
@@ -198,7 +208,12 @@ pub(crate) fn drain_text_queue_speech() {
         return;
     }
     let previous = TEXT_QUEUE_LAST_SPOKEN_HASH.swap(hash, Ordering::SeqCst);
-    if previous != hash {
+    let since_last = NOTICE_LAST_SEEN
+        .lock()
+        .ok()
+        .and_then(|mut seen| seen.replace(pending.started_at))
+        .map(|seen| pending.started_at.saturating_duration_since(seen));
+    if !notice_is_echo(previous == hash, since_last) {
         let spoken = speak(&message, false);
         log_line(&format!(
             "notice_speak_deferred messages={} text={:?} returned {}",

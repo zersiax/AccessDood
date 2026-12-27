@@ -201,6 +201,8 @@ pub(crate) fn innocent_shop_speech_changed(
         || previous.item_count != current.item_count
         || previous.item_record != current.item_record
         || previous.item_label != current.item_label
+        || previous.browsing != current.browsing
+        || previous.innocents != current.innocents
         || previous.selection_stage != current.selection_stage
         || previous.slot_selected != current.slot_selected
         || previous.slot_count != current.slot_count
@@ -215,16 +217,30 @@ pub(crate) fn format_innocent_shop_speech(
     previous: Option<&InnocentShopSpeechSnapshot>,
     current: &InnocentShopSpeechSnapshot,
 ) -> String {
+    if current.browsing {
+        return format!(
+            "{}. {} {} of {}.",
+            current.item_label,
+            format_item_innocents(current.slot_count, current.innocents.as_deref()),
+            current.item_selected + 1,
+            current.item_count
+        );
+    }
     let slot = innocent_shop_slot_speech(current);
+    if previous
+        .is_some_and(|previous| previous.browsing && previous.item_record == current.item_record)
+    {
+        return format!("Choose an Innocent slot. {}", slot);
+    }
     if current.selection_stage == 1 {
         if let Some(previous) = previous.filter(|previous| previous.selection_stage == 0) {
             return format!(
-                "Source selected: {} Destination: {} Use A and D to choose a destination slot, then press K to move or swap; cancel to stop.",
+                "Source selected: {} Destination: {} Move up or down to a destination slot, then confirm to move or swap; cancel to stop.",
                 innocent_shop_slot_speech(previous),
                 slot
             );
         }
-        return format!("Destination: {} Press K to move or swap.", slot);
+        return format!("Destination: {} Confirm to move or swap.", slot);
     }
     if previous.is_some_and(|previous| previous.selection_stage == 1) {
         return format!("Move selection ended. {}", slot);
@@ -273,10 +289,12 @@ pub(crate) unsafe fn build_innocent_shop_speech_snapshot(
     if manager < 0x10000 || !is_readable_range(manager, INNOCENT_SHOP_MANAGER_MIN_SIZE) {
         return None;
     }
+    let browsing = innocent_shop_is_browsing(manager)?;
     let control = manager.checked_add(INNOCENT_SHOP_ITEM_CONTROL_OFFSET)?;
     let selection = shop_list_selection(base, control)?;
     let committed_item = read_usize(manager.checked_add(INNOCENT_SHOP_SELECTED_ITEM_OFFSET)?)?;
-    if !innocent_shop_committed_item_matches(committed_item, selection.item_record) {
+    // While browsing, the item opened last stays committed.
+    if !browsing && !innocent_shop_committed_item_matches(committed_item, selection.item_record) {
         return None;
     }
     let (item_label, item_master) = item_instance_menu_label(base, selection.item_record, false)?;
@@ -297,7 +315,7 @@ pub(crate) unsafe fn build_innocent_shop_speech_snapshot(
     }
 
     let (slot_selected, innocent_id, innocent_name, innocent_value, subdued, innocent_description) =
-        if slot_count == 0 {
+        if slot_count == 0 || browsing {
             (-1, 0, None, None, None, None)
         } else {
             let slot_selected = read_i32(manager.checked_add(INNOCENT_SHOP_SELECTED_SLOT_OFFSET)?)?;
@@ -339,6 +357,9 @@ pub(crate) unsafe fn build_innocent_shop_speech_snapshot(
         item_record: selection.item_record,
         item_master,
         item_label,
+        browsing,
+        innocents: item_context_detail(base, selection.item_record, item_master)
+            .map(|detail| detail.innocents),
         selection_stage,
         slot_selected,
         slot_count,
@@ -367,6 +388,10 @@ pub(crate) unsafe fn poll_innocent_shop_speech(frame: u64, suppress_speech: bool
     let Ok(base) = module_base() else {
         return;
     };
+    if poll_innocent_warehouse(frame, base) {
+        reset_innocent_shop_speech();
+        return;
+    }
     let Some(snapshot) = build_innocent_shop_speech_snapshot(base) else {
         let root = INNOCENT_SHOP_UI_ROOT.load(Ordering::SeqCst);
         if read_i32(root.saturating_add(INNOCENT_SHOP_STATE_OFFSET))
@@ -511,6 +536,15 @@ pub(crate) unsafe fn skill_shop_enhancement_detail(
             area_level,
         ),
         current_mana: read_character_mana(character)?,
+        power: [
+            skill_shop_power(base, master, source, power_level),
+            (power_level < SKILL_SHOP_MAX_POWER_LEVEL)
+                .then(|| skill_shop_power(base, master, source, power_level + 1))
+                .flatten(),
+            power_level
+                .checked_sub(1)
+                .and_then(|level| skill_shop_power(base, master, source, level)),
+        ],
         menu: skill_shop_enhancement_menu_snapshot(base, root),
     })
 }
@@ -525,8 +559,52 @@ pub(crate) fn append_skill_shop_cost(message: &mut String, cost: u32, available_
     }
 }
 
+fn append_power_change(message: &mut String, now: Option<i64>, then: Option<i64>) {
+    if let (Some(now), Some(then)) = (now, then) {
+        message.push_str(&format!(" Power {} to {}.", now, then));
+    }
+}
+
+pub(crate) fn format_skill_shop_evility(
+    context_changed: bool,
+    current: &SkillShopSpeechSnapshot,
+    detail: &SkillShopEvilityDetail,
+) -> String {
+    let mut message = String::new();
+    if context_changed {
+        push_sentence(
+            &mut message,
+            &format!("{}, {} Mana", current.character_name, detail.current_mana),
+        );
+        push_sentence(&mut message, skill_shop_kind_label(current.kind));
+    }
+    push_sentence(&mut message, &current.label);
+    if current.kind == SkillShopListKind::ConvertEvility {
+        push_sentence(&mut message, &format!("Gives {} Mana", detail.mana));
+    } else if detail.mana > detail.current_mana {
+        push_sentence(
+            &mut message,
+            &format!("Costs {} Mana, not enough Mana", detail.mana),
+        );
+    } else {
+        push_sentence(&mut message, &format!("Costs {} Mana", detail.mana));
+    }
+    if let Some(cost) = detail.slot_cost {
+        push_sentence(&mut message, &format!("Slot cost {}", cost));
+    }
+    push_sentence(&mut message, &current.description);
+    push_sentence(
+        &mut message,
+        &format!("{} of {}", current.selected + 1, current.count),
+    );
+    message
+}
+
 pub(crate) fn skill_shop_enhancement_status(detail: &SkillShopEnhancementDetail) -> String {
-    let mut status = format!("Power enhancement +{}.", detail.power_level);
+    let mut status = detail.power[0]
+        .map(|power| format!("Power {}. ", power))
+        .unwrap_or_default();
+    status.push_str(&format!("Power enhancement +{}.", detail.power_level));
     if let Some(cost) = detail.next_power_cost {
         status.push_str(&format!(" Next Power enhancement costs {} Mana.", cost));
     } else {
@@ -565,6 +643,7 @@ pub(crate) fn format_skill_shop_enhancement_menu(
                     detail.power_level,
                     detail.power_level + 1
                 ));
+                append_power_change(&mut message, detail.power[0], detail.power[1]);
                 append_skill_shop_cost(&mut message, cost, detail.current_mana);
             } else {
                 message.push_str(&format!(
@@ -576,10 +655,12 @@ pub(crate) fn format_skill_shop_enhancement_menu(
         1 => {
             if detail.power_level > 0 {
                 message.push_str(&format!(
-                    " Power enhancement +{} to +{}. No Mana cost.",
+                    " Power enhancement +{} to +{}.",
                     detail.power_level,
                     detail.power_level - 1
                 ));
+                append_power_change(&mut message, detail.power[0], detail.power[2]);
+                message.push_str(" No Mana cost.");
             } else {
                 message.push_str(" Power enhancement +0. Minimum level; cannot weaken.");
             }
@@ -629,6 +710,9 @@ pub(crate) fn format_skill_shop_speech(
             }
         }
         return message;
+    }
+    if let Some(detail) = current.evility.as_ref() {
+        return format_skill_shop_evility(context_changed, current, detail);
     }
     let mut message = if context_changed {
         format!(
@@ -749,7 +833,7 @@ pub(crate) unsafe fn build_skill_shop_speech_snapshot(
                     catalog_record,
                     record_id,
                     evility_record_name(base, record_id)?,
-                    evility_record_description_template(base, record_id).unwrap_or_default(),
+                    evility_record_description(base, record_id).unwrap_or_default(),
                 )
             }
         };
@@ -758,6 +842,12 @@ pub(crate) unsafe fn build_skill_shop_speech_snapshot(
         skill_shop_enhancement_detail(base, root, character, source_record, catalog_record)
     } else {
         None
+    };
+
+    let evility = if kind == SkillShopListKind::StrengthenSkill {
+        None
+    } else {
+        skill_shop_evility_detail(kind, character, catalog_record)
     };
 
     Some(SkillShopSpeechSnapshot {
@@ -775,6 +865,7 @@ pub(crate) unsafe fn build_skill_shop_speech_snapshot(
         label,
         description,
         enhancement,
+        evility,
     })
 }
 
@@ -789,12 +880,13 @@ pub(crate) unsafe fn poll_skill_shop_speech(frame: u64, suppress_speech: bool) {
     if suppress_speech {
         return;
     }
-    if !facility_inner_input_is_recent(frame) {
-        return;
-    }
     let Ok(base) = module_base() else {
         return;
     };
+    let notice = poll_skill_shop_view(frame, base);
+    if notice.is_none() && !facility_inner_input_is_recent(frame) {
+        return;
+    }
     let Some(snapshot) = build_skill_shop_speech_snapshot(base) else {
         let root = SKILL_SHOP_UI_ROOT.load(Ordering::SeqCst);
         if !matches!(
@@ -806,6 +898,9 @@ pub(crate) unsafe fn poll_skill_shop_speech(frame: u64, suppress_speech: bool) {
             )
         ) {
             reset_skill_shop_speech();
+        }
+        if let Some(notice) = notice {
+            speak(&notice, true);
         }
         return;
     };
@@ -823,10 +918,14 @@ pub(crate) unsafe fn poll_skill_shop_speech(frame: u64, suppress_speech: bool) {
         let Ok(mut last) = skill_shop_speech_last().lock() else {
             return;
         };
-        if last.as_ref() == Some(&snapshot) {
+        if notice.is_none() && last.as_ref() == Some(&snapshot) {
             return;
         }
-        let message = format_skill_shop_speech(last.as_ref(), &snapshot, false);
+        let mut message = notice.unwrap_or_default();
+        push_sentence(
+            &mut message,
+            &format_skill_shop_speech(last.as_ref(), &snapshot, false),
+        );
         *last = Some(snapshot.clone());
         message
     };
@@ -1031,13 +1130,23 @@ pub(crate) unsafe fn poll_cheat_shop_speech(frame: u64, suppress_speech: bool) {
 pub(crate) unsafe fn innocent_shop_context_detail(
     module: usize,
 ) -> Option<ContextDetailAnnouncement> {
+    if let Some(message) = innocent_warehouse_detail(module) {
+        return Some(ContextDetailAnnouncement {
+            provider: ContextDetailProvider::InnocentShop,
+            message,
+        });
+    }
     let snapshot = build_innocent_shop_speech_snapshot(module)?;
     let detail = item_context_detail(module, snapshot.item_record, snapshot.item_master)?;
-    let title = format!(
-        "{}. {}",
-        snapshot.item_label,
-        innocent_shop_slot_speech(&snapshot)
-    );
+    let title = if snapshot.browsing {
+        snapshot.item_label.clone()
+    } else {
+        format!(
+            "{}. {}",
+            snapshot.item_label,
+            innocent_shop_slot_speech(&snapshot)
+        )
+    };
     Some(ContextDetailAnnouncement {
         provider: ContextDetailProvider::InnocentShop,
         message: item_context_detail_message(&title, &detail),
@@ -1045,10 +1154,23 @@ pub(crate) unsafe fn innocent_shop_context_detail(
 }
 
 pub(crate) unsafe fn skill_shop_context_detail(module: usize) -> Option<ContextDetailAnnouncement> {
-    let snapshot = build_skill_shop_speech_snapshot(module)?;
+    let message = if let Some(snapshot) = build_skill_shop_speech_snapshot(module) {
+        let mut message = format_skill_shop_speech(None, &snapshot, true);
+        if snapshot.evility.is_some() {
+            if let Some(evilities) = character_evilities_message(module, snapshot.character) {
+                push_sentence(
+                    &mut message,
+                    &format!("{}'s Evilities. {}", snapshot.character_name, evilities),
+                );
+            }
+        }
+        message
+    } else {
+        skill_shop_character_detail(module)?
+    };
     Some(ContextDetailAnnouncement {
         provider: ContextDetailProvider::SkillShop,
-        message: format_skill_shop_speech(None, &snapshot, true),
+        message,
     })
 }
 

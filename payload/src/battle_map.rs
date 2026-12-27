@@ -854,36 +854,28 @@ pub(crate) unsafe fn toggle_battle_exploration_mode(frame: u64) -> bool {
     true
 }
 
+/// Names the entries of the battle menu, whose order never changes.
 pub(crate) fn battle_main_menu_accessible_label(selected: i32, help: &str) -> Option<String> {
-    if !(0..=7).contains(&selected) {
-        return None;
-    }
-
-    let lower = help.to_ascii_lowercase();
-    let label = if lower.contains("commence assigned actions") {
-        Some("Execute")
-    } else if lower.contains("end your turn") {
-        Some("End Turn")
-    } else if lower.contains("view units on map") {
-        Some("Character List")
-    } else if lower.contains("view bonuses you will gain") {
-        Some("Bonus List")
-    } else if lower.contains("useful battle techniques") {
-        Some("Help")
-    } else if lower.contains("geo effects") {
-        Some("Geo Effects")
-    } else if lower.contains("adjust game settings") {
-        Some("Settings")
-    } else if lower.contains("give up") || lower.contains("abandon the battle") {
-        Some("Give Up")
-    } else {
-        None
+    let label = match selected {
+        0 => "Execute",
+        1 => "End Turn",
+        // The game shows question marks until this entry is unlocked.
+        2 if help
+            .chars()
+            .all(|character| "?\u{FF1F} ".contains(character)) =>
+        {
+            "Locked option"
+        }
+        // What it does changes during the battle, so the help belongs to it.
+        2 => return Some(format!("Netherworld. {}", help)),
+        3 => "Character List",
+        4 => "Bonus List",
+        5 => "Help",
+        6 => "Give Up",
+        7 => "Settings",
+        _ => return None,
     };
-    label.map(str::to_string).or_else(|| match selected {
-        0 => Some("Execute".to_string()),
-        1 => Some("End Turn".to_string()),
-        _ => Some(format!("Option {}", selected + 1)),
-    })
+    Some(label.to_string())
 }
 
 pub(crate) fn reset_battle_main_menu_speech() {

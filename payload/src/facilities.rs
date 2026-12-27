@@ -1614,6 +1614,7 @@ pub(crate) fn context_detail_provider_name(provider: ContextDetailProvider) -> &
         ContextDetailProvider::StrategyAssembly => "strategy_assembly",
         ContextDetailProvider::CheatShop => "cheat_shop",
         ContextDetailProvider::SquadShop => "squad_shop",
+        ContextDetailProvider::Interrogation => "interrogation",
         ContextDetailProvider::EquipmentItem => "equipment_item",
         ContextDetailProvider::ItemsScreen => "items_screen",
         ContextDetailProvider::BattleItem => "battle_item",

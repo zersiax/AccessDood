@@ -16,6 +16,7 @@ mod dialogue_voice;
 mod game_build;
 mod game_text;
 
+mod assembly_screens;
 mod battle_attack_map;
 mod battle_bonus;
 mod battle_commands;
@@ -31,6 +32,7 @@ mod chara_world;
 mod confirm_prompt;
 mod details;
 mod dialogue;
+mod dialogue_speaker;
 mod dimension_guide;
 mod facilities;
 mod hook;
@@ -38,6 +40,7 @@ mod hub;
 mod hub_probe;
 mod hub_walk;
 mod input;
+mod interrogation;
 mod items;
 mod main_menu;
 mod memory;
@@ -47,6 +50,8 @@ mod record_rows;
 mod recruiter;
 mod screen_text;
 mod session_log;
+mod settings;
+mod shop_details;
 mod specialty_shops;
 mod speech;
 mod squad_shop;
@@ -55,6 +60,7 @@ mod strategy_assembly;
 mod strings;
 mod text_hooks;
 
+use assembly_screens::*;
 use battle_attack_map::*;
 use battle_bonus::*;
 use battle_commands::*;
@@ -70,6 +76,7 @@ use chara_world::*;
 use confirm_prompt::*;
 use details::*;
 use dialogue::*;
+use dialogue_speaker::*;
 use dimension_guide::*;
 use facilities::*;
 use game_text::*;
@@ -78,6 +85,7 @@ use hub::*;
 use hub_probe::*;
 use hub_walk::*;
 use input::*;
+use interrogation::*;
 use items::*;
 use main_menu::*;
 use memory::*;
@@ -86,6 +94,7 @@ use quest::*;
 use record_rows::*;
 use recruiter::*;
 use screen_text::*;
+use shop_details::*;
 use specialty_shops::*;
 use squad_shop::*;
 use status::*;
@@ -734,6 +743,10 @@ struct InnocentShopSpeechSnapshot {
     item_record: usize,
     item_master: usize,
     item_label: String,
+    /// Choosing an item, not yet one of its slots.
+    browsing: bool,
+    /// `None` when the item's Innocents could not be read.
+    innocents: Option<Vec<ItemInnocentDetail>>,
     selection_stage: i32,
     slot_selected: i32,
     slot_count: i32,
@@ -766,6 +779,8 @@ struct SkillShopEnhancementDetail {
     next_power_cost: Option<u32>,
     next_area_cost: Option<u32>,
     current_mana: u32,
+    /// Power now, one enhancement higher and one lower.
+    power: [Option<i64>; 3],
     menu: Option<SkillShopEnhancementMenuSnapshot>,
 }
 
@@ -785,6 +800,7 @@ struct SkillShopSpeechSnapshot {
     label: String,
     description: String,
     enhancement: Option<SkillShopEnhancementDetail>,
+    evility: Option<SkillShopEvilityDetail>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1188,6 +1204,7 @@ enum ContextDetailProvider {
     StrategyAssembly,
     CheatShop,
     SquadShop,
+    Interrogation,
     EquipmentItem,
     ItemsScreen,
     BattleItem,
@@ -2534,7 +2551,7 @@ unsafe fn current_mana_query_selection(frame: u64) -> Option<ManaQuerySelection>
     let base = module_base().ok()?;
     if build_strategy_assembly_speech_snapshot(base).is_some() {
         let root = STRATEGY_ASSEMBLY_UI_ROOT.load(Ordering::SeqCst);
-        let character = read_usize(root.checked_add(STRATEGY_ASSEMBLY_SELECTED_CHARACTER_OFFSET)?)?;
+        let character = strategy_assembly_selected_character(root)?;
         return Some(ManaQuerySelection {
             character,
             name: status_page_character_name(character)?,
@@ -2708,12 +2725,14 @@ unsafe extern "system" fn hooked_present(
     poll_input_edges(frame, f12_down);
     poll_confirm_prompt(frame);
     poll_hub_walk(frame);
+    poll_pending_hub_activation(frame);
     poll_chara_world(frame);
     poll_screen_text(frame);
     // F12 arms a closed-loop room navigator. It observes movement after the
     // current physical-key snapshot and announces only changed commands,
     // progress, obstacles, or arrival; no visual correction is required.
     poll_strategy_assembly_room_navigation(frame);
+    poll_assembly_room(frame);
     poll_strategy_assembly_room_action_speech(frame);
     poll_strategy_assembly_owner(frame);
     poll_battle_target_cycle(frame);
@@ -2737,6 +2756,7 @@ unsafe extern "system" fn hooked_present(
     poll_strategy_assembly_speech(frame, f5_pressed);
     poll_cheat_shop_speech(frame, f5_pressed);
     poll_squad_shop_speech(frame, f5_pressed);
+    poll_interrogation_room(frame);
     poll_system_menu(frame);
     poll_dimension_guide_speech(frame);
     poll_characters_popup_speech(frame);
@@ -2857,6 +2877,15 @@ unsafe extern "system" fn hooked_present(
                 "F12 suppressed by Evility management screen frame={} speech={}",
                 frame, spoken
             ));
+        } else if interrogation_room_is_open() {
+            if !announce_context_detail(frame) {
+                let message = "No more details here.";
+                let spoken = speak(message, true);
+                log_line(&format!(
+                    "F12 interrogation detail unavailable frame={} speech={}",
+                    frame, spoken
+                ));
+            }
         } else if active_equipment_root().is_some() {
             if !announce_context_detail(frame) {
                 let message = "No additional item details are available for this selection.";
@@ -2943,6 +2972,12 @@ unsafe extern "system" fn hooked_present(
             "F6 subtitle speech toggle frame={} speech={} message={:?}",
             frame, spoken, message
         ));
+        let enabled = subtitle_speech_state().lock().map(|state| state.enabled);
+        if let Ok(enabled) = enabled {
+            if let Err(error) = settings::save_voiced_subtitles(&module_dir(), enabled) {
+                log_line(&format!("ERROR: settings were not saved: {error}"));
+            }
+        }
     }
 
     record_frame_time(frame, work_started);
@@ -3048,6 +3083,7 @@ struct StrategyAssemblyRoomActor {
     class_name: String,
     viewpoint: Option<i16>,
     viewpoint_label: String,
+    preference_text: String,
     sleeping: bool,
     drunk: bool,
     speakers_active: bool,

@@ -545,15 +545,53 @@ pub(crate) unsafe fn activate_selected_hub_interactable(frame: u64) {
     ));
     clear_facility_ui_context();
     record_hub_activation_provenance(frame, Some(candidate.event_id), "F12_remote");
+    note_activated_character(Some(candidate.character_id));
     let original_fn: HubActivateFn = std::mem::transmute(original);
     let result = original_fn(candidate.address);
     log_line(&format!(
         "F12 hub remote activation returned frame={} actor=0x{:X} event_id={} result={}",
         frame, candidate.address, candidate.event_id, result
     ));
-    if result <= 0 {
-        let _ = speak(&format!("{} did not open.", name), true);
+    // Portrait scenes report a failure here and still open a moment later.
+    if let Ok(mut pending) = PENDING_HUB_ACTIVATION.lock() {
+        *pending = (result <= 0).then(|| (frame, name.to_string()));
     }
+}
+
+const HUB_ACTIVATION_GRACE_FRAMES: u64 = 90;
+
+static PENDING_HUB_ACTIVATION: Mutex<Option<(u64, String)>> = Mutex::new(None);
+
+/// `None` while it is too early to tell, then whether the activation failed.
+pub(crate) fn hub_activation_failed(waited: u64, still_walking: bool) -> Option<bool> {
+    if !still_walking {
+        Some(false)
+    } else {
+        (waited >= HUB_ACTIVATION_GRACE_FRAMES).then_some(true)
+    }
+}
+
+pub(crate) fn poll_pending_hub_activation(frame: u64) {
+    let Ok(mut pending) = PENDING_HUB_ACTIVATION.lock() else {
+        return;
+    };
+    let Some((started, name)) = pending.as_ref() else {
+        return;
+    };
+    let Some(failed) =
+        hub_activation_failed(frame.saturating_sub(*started), free_walk_is_current(frame))
+    else {
+        return;
+    };
+    if failed {
+        let message = format!("{} did not open.", name);
+        let spoken = speak(&message, true);
+        log_line(&format!(
+            "hub_activation_failed frame={} speech={} message={:?}",
+            frame, spoken, message
+        ));
+    }
+    *pending = None;
 }
 
 pub(crate) fn install_hub_activate_hook() -> Result<(), String> {
@@ -586,6 +624,7 @@ pub(crate) unsafe extern "system" fn hooked_hub_activate(actor: usize) -> i32 {
     let event_id = read_i32(actor.saturating_add(HUB_ACTOR_EVENT_ID_OFFSET));
     let character_id = hub_actor_character_id(actor);
     record_hub_activation_provenance(frame, event_id, "hook");
+    note_activated_character(character_id);
     let name = event_id
         .zip(character_id)
         .and_then(|(event, character)| matching_town_destination(event, character))

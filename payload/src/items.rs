@@ -65,6 +65,50 @@ pub(crate) static ITEMS_SCREEN_ROOT: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static ITEM_COMMAND_SPEECH_LAST: OnceLock<Mutex<Option<ItemCommandSpeechSnapshot>>> =
     OnceLock::new();
 
+/// Set while the cursor is in the list of items to equip.
+const EQUIPMENT_LIST_FOCUSED_OFFSET: usize = 0x3_6810;
+const EQUIPMENT_LIST_SETTLE_FRAMES: u32 = 2;
+/// The character as they are now, and as they would be with the focused item.
+const EQUIPMENT_CURRENT_CHARACTER_OFFSET: usize = 0x2_9218;
+const EQUIPMENT_PREVIEW_CHARACTER_OFFSET: usize = 0x3_20B8;
+
+/// The list last read, and how long it has stayed the same.
+static EQUIPMENT_LIST_WATCH: Mutex<EquipmentListWatch> = Mutex::new(EquipmentListWatch {
+    focus: None,
+    frames: 0,
+});
+
+/// Where the cursor is in the list of items for a slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EquipmentListFocus {
+    pub(crate) root: usize,
+    pub(crate) slot: i32,
+    pub(crate) worn_id: u32,
+    /// Item record, position and count. `None` when the list is empty.
+    pub(crate) item: Option<(usize, i32, i32)>,
+}
+
+/// Slots often offer the same item at the same position, so opening a list
+/// always counts as a change, whatever it held last time.
+#[derive(Default)]
+pub(crate) struct EquipmentListWatch {
+    focus: Option<EquipmentListFocus>,
+    frames: u32,
+}
+
+impl EquipmentListWatch {
+    /// True once per change, when the list has settled.
+    pub(crate) fn observe(&mut self, focus: Option<EquipmentListFocus>) -> bool {
+        self.frames = if focus == self.focus {
+            self.frames.saturating_add(1)
+        } else {
+            1
+        };
+        self.focus = focus;
+        self.focus.is_some() && self.frames == EQUIPMENT_LIST_SETTLE_FRAMES
+    }
+}
+
 pub(crate) static EQUIPMENT_SPEECH_LAST: OnceLock<Mutex<Option<EquipmentSpeechSnapshot>>> =
     OnceLock::new();
 
@@ -86,6 +130,22 @@ pub(crate) unsafe fn equipment_item_context_detail(
         }
         let (label, item_master) = item_instance_menu_label(module, item_record, false)?;
         (item_record, item_master, label)
+    } else if let Some(snapshot) = empty_equipment_list_snapshot(module, root) {
+        let message = empty_equipment_list_announcement(module, slot_label, &snapshot);
+        let detail = equipment_slot_item_record(root, slot)
+            .filter(|_| snapshot.item_id != 0)
+            .and_then(|record| {
+                let (label, item_master) = item_instance_menu_label(module, record, false)?;
+                let detail = item_context_detail(module, record, item_master)?;
+                Some(item_context_detail_message(&label, &detail))
+            });
+        return Some(ContextDetailAnnouncement {
+            provider: ContextDetailProvider::EquipmentItem,
+            message: match detail {
+                Some(detail) => format!("{} {}", message, detail),
+                None => message,
+            },
+        });
     } else if state == EQUIPMENT_ITEM_LIST_STATE {
         compact_control_selected_item(
             module,
@@ -100,9 +160,16 @@ pub(crate) unsafe fn equipment_item_context_detail(
     } else {
         format!("{}: {}", slot_label, label)
     };
+    let message = item_context_detail_message(&title, &detail);
+    let comparison = (state == EQUIPMENT_ITEM_LIST_STATE)
+        .then(|| equipment_comparison(module, root, Some(item_record)))
+        .flatten();
     Some(ContextDetailAnnouncement {
         provider: ContextDetailProvider::EquipmentItem,
-        message: item_context_detail_message(&title, &detail),
+        message: match comparison {
+            Some(comparison) => format!("{} If equipped: {}", message, comparison),
+            None => message,
+        },
     })
 }
 
@@ -425,6 +492,10 @@ pub(crate) unsafe fn equipment_slot_snapshot(
     if read_i32(root.checked_add(EQUIPMENT_STATE_OFFSET)?)? != EQUIPMENT_SLOT_STATE {
         return None;
     }
+    equipped_item_snapshot(module, root)
+}
+
+unsafe fn equipped_item_snapshot(module: usize, root: usize) -> Option<EquipmentSpeechSnapshot> {
     let slot = read_i32(root.checked_add(EQUIPMENT_SELECTED_SLOT_OFFSET)?)?;
     let record = equipment_slot_item_record(root, slot)?;
     let item_id = read_u32(record.checked_add(ITEM_INSTANCE_ID_OFFSET)?)?;
@@ -443,7 +514,261 @@ pub(crate) unsafe fn equipment_slot_snapshot(
     })
 }
 
+/// The slot whose list of items to equip is open but has nothing in it.
+unsafe fn empty_equipment_list_snapshot(
+    module: usize,
+    root: usize,
+) -> Option<EquipmentSpeechSnapshot> {
+    if read_i32(root.checked_add(EQUIPMENT_STATE_OFFSET)?)? != EQUIPMENT_ITEM_LIST_STATE
+        || read_u8(root.checked_add(EQUIPMENT_LIST_FOCUSED_OFFSET)?)? != 1
+    {
+        return None;
+    }
+    let control = root.checked_add(EQUIPMENT_ITEM_LIST_CONTROL_OFFSET)?;
+    if read_usize(control)? != module.checked_add(SHOP_ITEM_LIST_VTABLE_OFFSET)? {
+        return None;
+    }
+    let filtered = read_u8(control.checked_add(SHOP_LIST_FILTER_ACTIVE_OFFSET)?)? != 0;
+    let count = read_i32(control.checked_add(if filtered {
+        SHOP_LIST_FILTERED_COUNT_OFFSET
+    } else {
+        0x0C
+    })?)?;
+    if count != 0 {
+        return None;
+    }
+    equipped_item_snapshot(module, root)
+}
+
+/// Only the values that differ, such as "DEF 20 to 24, SPD 10 to 9".
+pub(crate) fn equipment_stat_changes(
+    current: &CharacterStatusDetail,
+    preview: &CharacterStatusDetail,
+) -> Option<String> {
+    const STATS: [&str; 8] = ["HP", "SP", "ATK", "DEF", "INT", "RES", "HIT", "SPD"];
+    const MOVEMENT: [&str; 6] = [
+        "move",
+        "jump",
+        "attack range",
+        "throw",
+        "counters",
+        "critical",
+    ];
+    const ELEMENTS: [&str; 4] = ["fire", "water", "wind", "star"];
+    const WEAPONS: [&str; 8] = [
+        "fist", "sword", "spear", "bow", "gun", "axe", "staff", "monster",
+    ];
+    fn push(changes: &mut Vec<String>, label: &str, suffix: &str, from: i64, to: i64) {
+        if from != to {
+            changes.push(format!(
+                "{} {} to {}{}",
+                label,
+                item_spoken_number(from),
+                item_spoken_number(to),
+                suffix
+            ));
+        }
+    }
+    let mut changes = Vec::new();
+    for (index, label) in STATS.iter().enumerate() {
+        push(
+            &mut changes,
+            label,
+            "",
+            current.stats[index],
+            preview.stats[index],
+        );
+    }
+    for (index, label) in MOVEMENT.iter().enumerate() {
+        push(
+            &mut changes,
+            label,
+            if index == 5 { " percent" } else { "" },
+            i64::from(current.movement[index]),
+            i64::from(preview.movement[index]),
+        );
+    }
+    for (index, label) in ELEMENTS.iter().enumerate() {
+        push(
+            &mut changes,
+            &format!("{} resistance", label),
+            " percent",
+            i64::from(current.elemental_resistances[index]),
+            i64::from(preview.elemental_resistances[index]),
+        );
+    }
+    for (index, label) in WEAPONS.iter().enumerate() {
+        push(
+            &mut changes,
+            &format!("{} resistance", label),
+            " percent",
+            i64::from(current.weapon_resistances[index]),
+            i64::from(preview.weapon_resistances[index]),
+        );
+    }
+    (!changes.is_empty()).then(|| changes.join(", "))
+}
+
+/// What the item list's comparison shows. `item_record` is the focused item, or
+/// `None` when the list is empty and confirming would take the item off.
+unsafe fn equipment_comparison(
+    module: usize,
+    root: usize,
+    item_record: Option<usize>,
+) -> Option<String> {
+    if read_i32(root.checked_add(EQUIPMENT_STATE_OFFSET)?)? != EQUIPMENT_ITEM_LIST_STATE
+        || read_u8(root.checked_add(EQUIPMENT_LIST_FOCUSED_OFFSET)?)? != 1
+    {
+        return None;
+    }
+    let slot = usize::try_from(read_i32(root.checked_add(EQUIPMENT_SELECTED_SLOT_OFFSET)?)?)
+        .ok()
+        .filter(|slot| *slot < CHARACTER_EQUIPMENT_SLOT_COUNT)?;
+    let current = root.checked_add(EQUIPMENT_CURRENT_CHARACTER_OFFSET)?;
+    let preview = root.checked_add(EQUIPMENT_PREVIEW_CHARACTER_OFFSET)?;
+    let worn = preview
+        .checked_add(CHARACTER_EQUIPMENT_BASE_OFFSET)?
+        .checked_add(slot.checked_mul(ITEM_INSTANCE_RECORD_SIZE)?)?;
+    // The preview keeps the old item when the character can't wear the new one.
+    let identity = |record: usize| {
+        Some((
+            read_u32(record.checked_add(ITEM_INSTANCE_ID_OFFSET)?)?,
+            read_i16(record.checked_add(ITEM_INSTANCE_LEVEL_OFFSET)?)?,
+        ))
+    };
+    let matches = match item_record {
+        Some(record) => identity(record)? == identity(worn)?,
+        None => identity(worn)?.0 == 0,
+    };
+    if !matches {
+        return None;
+    }
+    let current = character_status_detail(module, current)?;
+    let preview = character_status_detail(module, preview)?;
+    Some(match equipment_stat_changes(&current, &preview) {
+        Some(changes) => format!("{}.", changes),
+        None => "No stat changes.".to_string(),
+    })
+}
+
+unsafe fn empty_equipment_list_announcement(
+    module: usize,
+    slot_label: &str,
+    snapshot: &EquipmentSpeechSnapshot,
+) -> String {
+    let message = empty_equipment_list_message(slot_label, snapshot);
+    match (snapshot.item_id != 0)
+        .then(|| equipment_comparison(module, snapshot.root, None))
+        .flatten()
+    {
+        Some(changes) => format!("{} {}", message, changes),
+        None => message,
+    }
+}
+
+pub(crate) fn empty_equipment_list_message(
+    slot_label: &str,
+    snapshot: &EquipmentSpeechSnapshot,
+) -> String {
+    if snapshot.item_id == 0 {
+        format!("{}. You have nothing to equip here.", slot_label)
+    } else {
+        format!(
+            "{}. You have nothing else to equip here. Confirm takes off {}.",
+            slot_label, snapshot.label
+        )
+    }
+}
+
+unsafe fn equipment_list_focus(module: usize, root: usize) -> Option<EquipmentListFocus> {
+    if let Some(worn) = empty_equipment_list_snapshot(module, root) {
+        return Some(EquipmentListFocus {
+            root,
+            slot: worn.slot,
+            worn_id: worn.item_id,
+            item: None,
+        });
+    }
+    if read_i32(root.checked_add(EQUIPMENT_STATE_OFFSET)?)? != EQUIPMENT_ITEM_LIST_STATE
+        || read_u8(root.checked_add(EQUIPMENT_LIST_FOCUSED_OFFSET)?)? != 1
+    {
+        return None;
+    }
+    let slot = read_i32(root.checked_add(EQUIPMENT_SELECTED_SLOT_OFFSET)?)?;
+    let worn = equipment_slot_item_record(root, slot)?;
+    let selection = shop_list_selection(
+        module,
+        root.checked_add(EQUIPMENT_ITEM_LIST_CONTROL_OFFSET)?,
+    )?;
+    Some(EquipmentListFocus {
+        root,
+        slot,
+        worn_id: read_u32(worn.checked_add(ITEM_INSTANCE_ID_OFFSET)?)?,
+        item: Some((selection.item_record, selection.selected, selection.count)),
+    })
+}
+
+/// True when the Equip screen reads this list itself.
+pub(crate) unsafe fn equipment_list_owns_control(module: usize, control: usize) -> bool {
+    active_equipment_root().is_some_and(|root| {
+        root.checked_add(EQUIPMENT_ITEM_LIST_CONTROL_OFFSET) == Some(control)
+            && equipment_list_focus(module, root).is_some()
+    })
+}
+
+unsafe fn equipment_list_message(module: usize, focus: &EquipmentListFocus) -> Option<String> {
+    let Some((record, selected, count)) = focus.item else {
+        let snapshot = empty_equipment_list_snapshot(module, focus.root)?;
+        let slot_label = equipment_slot_label(snapshot.slot)?;
+        return Some(empty_equipment_list_announcement(
+            module, slot_label, &snapshot,
+        ));
+    };
+    let (label, item_master) = item_instance_menu_label(module, record, false)?;
+    let detail = [
+        equipment_comparison(module, focus.root, Some(record)),
+        item_master_localized_description(module, item_master),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ");
+    Some(format_generic_menu_speech(
+        &label,
+        selected,
+        count,
+        (!detail.is_empty()).then_some(detail.as_str()),
+    ))
+}
+
+fn poll_equipment_list(frame: u64) {
+    let Ok(module) = module_base() else {
+        return;
+    };
+    let focus =
+        unsafe { active_equipment_root().and_then(|root| equipment_list_focus(module, root)) };
+    let due = EQUIPMENT_LIST_WATCH
+        .lock()
+        .is_ok_and(|mut watch| watch.observe(focus.clone()));
+    let Some(focus) = focus.filter(|_| due) else {
+        return;
+    };
+    let Some(message) = (unsafe { equipment_list_message(module, &focus) }) else {
+        log_line(&format!(
+            "equipment_list_unreadable frame={} focus={:?}",
+            frame, focus
+        ));
+        return;
+    };
+    let spoken = speak(&message, true);
+    log_line(&format!(
+        "equipment_list_speech frame={} root=0x{:X} slot={} item={:?} speech={} message={:?}",
+        frame, focus.root, focus.slot, focus.item, spoken, message
+    ));
+}
+
 pub(crate) fn poll_equipment_speech(frame: u64) {
+    poll_equipment_list(frame);
     let snapshot = unsafe {
         let Some(root) = active_equipment_root() else {
             if let Ok(mut last) = equipment_speech_last().lock() {

@@ -1617,13 +1617,26 @@ pub(crate) fn menu_detail_should_be_appended(
     }
 }
 
+/// Explanation menus start each row with a bullet, and one of them draws the z
+/// in "Citizen" with another symbol.
+pub(crate) fn spoken_menu_label(label: &str) -> String {
+    label
+        .trim_start_matches('\u{30FB}')
+        .replace("Citi}en", "Citizen")
+}
+
 pub(crate) fn format_generic_menu_speech(
     label: &str,
     selected: i32,
     count: i32,
     detail: Option<&str>,
 ) -> String {
-    let summary = format!("{}, {} of {}", label, selected + 1, count);
+    let summary = format!(
+        "{}, {} of {}",
+        spoken_menu_label(label),
+        selected + 1,
+        count
+    );
     match detail {
         Some(detail) => format!("{}. {}", summary, detail),
         None => summary,
@@ -1881,6 +1894,7 @@ pub(crate) unsafe fn poll_menu_registry(frame: u64, suppress_speech: bool) {
 
             if is_active_shop_item_control(cache.menu)
                 || is_active_skill_shop_enhancement_control(cache.menu)
+                || innocent_shop_owns_control(cache.menu)
             {
                 cache.last_selected = selected;
                 cache.last_announced_selected = selected;
@@ -2118,6 +2132,14 @@ pub(crate) unsafe fn poll_menu_registry(frame: u64, suppress_speech: bool) {
         ));
         return;
     }
+    if assembly_screens_own_control(candidate.control)
+        || game_base.is_some_and(|base| {
+            equipment_list_owns_control(base, candidate.control)
+                || interrogation_owns_menu(base, candidate.control, &candidate.label)
+        })
+    {
+        return;
+    }
     if suppress_speech {
         log_line(&format!(
             "menu_control_suppress frame={} generation={} control=0x{:X} selected={} reason=resource_query",
@@ -2148,11 +2170,11 @@ pub(crate) unsafe fn poll_menu_registry(frame: u64, suppress_speech: bool) {
     } else {
         hospital_treatment_detail_for_candidate(&candidate)
     };
-    let bribe_detail = if save_slot_candidate || hospital_detail.is_some() {
+    let record_detail = if save_slot_candidate || hospital_detail.is_some() {
         None
     } else {
-        strategy_assembly_bribe_item_detail_for_candidate(&candidate)
-            .or_else(|| record_row_detail_for_candidate(&candidate))
+        record_row_detail_for_candidate(&candidate)
+            .or_else(|| skill_shop_character_mana_for_candidate(&candidate))
     };
     let item_detail = if save_slot_candidate || hospital_detail.is_some() {
         None
@@ -2160,10 +2182,10 @@ pub(crate) unsafe fn poll_menu_registry(frame: u64, suppress_speech: bool) {
         menu_item_description_for_candidate(&candidate)
     };
     let dynamic_detail =
-        hospital_detail.is_some() || bribe_detail.is_some() || item_detail.is_some();
-    let combined_item_detail = match (bribe_detail, item_detail) {
-        (Some(bribe), Some(item)) => Some(format!("{} {}", bribe, item)),
-        (Some(bribe), None) => Some(bribe),
+        hospital_detail.is_some() || record_detail.is_some() || item_detail.is_some();
+    let combined_item_detail = match (record_detail, item_detail) {
+        (Some(record), Some(item)) => Some(format!("{} {}", record, item)),
+        (Some(record), None) => Some(record),
         (None, Some(item)) => Some(item),
         (None, None) => None,
     };

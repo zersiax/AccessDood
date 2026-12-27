@@ -139,7 +139,7 @@ These are the game's standard keyboard controls. You can change them in the game
 - T: read all the text on the screen.
 - Shift+T: repeat the last thing AccessDood said.
 
-What you switch with F6, F10 and Shift+H goes back to normal each time you start the game.
+The mod remembers what you chose with F6 the next time you start the game. What you switch with F10 and Shift+H goes back to normal.
 
 ## Menus and dialogue
 
@@ -147,9 +147,11 @@ You don't need to press anything to have menus read. Move through a menu and eac
 
 - Press **F12** for more about the current item. For a weapon or other item, that means its full details. This works in the shops, on the Equip screen, in the Items screen of the main menu and in the item list during battle.
 - Yes or No questions are read together with the answer you are on.
+- On the Equip screen, choosing a slot opens a list of items that fit it. After each item's name you hear how the character's stats would change with it, for example "DEF 20 to 24". Stats that stay the same are left out. If you have none to spare, the mod says so. Careful: confirming in that empty list takes off the item the character is wearing.
 - Dialogue is read as it appears, including tutorials and shopkeepers' greetings.
+- In conversations, the name of the character who is speaking comes before each line. The game shows a portrait instead of a name, so in a few places, where the portrait could be anyone, you hear only the line.
 
-Many story scenes have voice acting. If you'd rather listen to the actors, press **F6**. The mod then stays quiet when a line has a voice, and still reads every line that doesn't. Press F6 again to have everything read.
+Many story scenes have voice acting. If you'd rather listen to the actors, press **F6**. The mod then stays quiet when a line has a voice, and still reads every line that doesn't. Press F6 again to have everything read. Your choice is kept until you change it.
 
 If a screen is silent or only partly read, press **T**. It reads all the text on the screen from top to bottom. It can't read words that are part of a picture.
 
@@ -209,13 +211,40 @@ More of these open up as the story goes on. The most useful early ones are:
 - **Hospital:** heals your team for HL. Visit it after every battle. It also gives prizes for how much you have been healed.
 - **Quest shop:** gives you tasks with rewards. Each quest is read with what it asks for and what you get.
 - **Recruiter:** creates new characters. Each step is read: class, name, talent, stats, colours and the summary. F12 gives the full details of a class.
-- **Skill Shop:** spends a character's Mana on new or stronger skills. F5 tells you how much Mana the character has.
+- **Skill Shop:** spends a character's Mana on stronger skills and new Evilities. It has [its own section](#the-skill-shop).
+- **Innocent Shop:** moves Innocents, the small helpers that live inside items, from one item to another. It has [its own section](#the-innocent-shop).
 - **Item World:** lets you go inside an item and fight there to make it stronger.
 - **Strategy Assembly:** where you propose changes and vote on them. It has [its own section](#the-strategy-assembly).
 
-The Cheat Shop, Innocent Shop, Squad Shop, Trophy Shop, Special Content Shop, Innocent Warehouse and Farm, and Netherworld Edit purchases are also read.
+The Cheat Shop, Squad Shop, Trophy Shop, Special Content Shop, Innocent Warehouse and Farm, and Netherworld Edit purchases are also read.
 
 To change what a character wears, press I for the main menu, then go to Characters. Saving is in the main menu too.
+
+### The Skill Shop
+
+Choose what to do, then choose a character. You hear each character's name and Mana. F12 gives their stats, the Evilities they have equipped, and the others they own.
+
+- **Strengthen Skill:** each skill is read with its power, its enhancement level and the Mana the next level costs. After you choose a skill, each option tells you how the power would change. F12 adds what the skill does.
+- **Learn Evility:** lists the Evilities the character can learn and does not have yet. You hear the name, the Mana cost, the slot cost and what it does. The slot cost is how much room it takes when equipped.
+- **Convert Evility:** turns an Evility the character owns back into Mana. You hear how much Mana it gives.
+
+In the Evility lists, F12 also tells you which Evilities the character has equipped and which others they own. When you switch the category, the order of the list or the character details on screen, the mod reads the change.
+
+### The Interrogation Room
+
+You can capture enemies in battle once you have a Capture Squad. Here you question those prisoners and decide what happens to them. You need characters in the Interrogation Squad, which you set up in the Squad Shop.
+
+- **Interrogate:** choose a prisoner, then a method. The aim is to bring the prisoner's SP down to 0. Each method works against one of the prisoner's stats, and you hear which one and how much of it they have. Methods work best against a low stat. Special is the squad leader's own method, and it is stronger.
+- You can only interrogate a few times before you have to fight another battle. You hear how many interrogations are left when you choose a method and after each one.
+- **Solicit, Extract and Make Citizen:** what you can do with a prisoner once they have been interrogated. Solicit makes them an ally, Extract turns them into an item that raises stats, and Make Citizen lets them live in your hub. After Extract or Make Citizen, the prisoner is gone from the list.
+
+F12 gives the full stats of the prisoner you are on. When you switch the details on screen, the mod reads the new page.
+
+### The Innocent Shop
+
+In the item list, you hear each item with all its Innocents: name, strength, and whether they are subdued. F12 gives the item's full details. Confirm an item to move through its Innocent slots one by one.
+
+To move an Innocent, confirm its slot, move up or down to another slot, and confirm again. Only subdued Innocents can be moved. The Innocent Warehouse, where you can keep Innocents outside of items, is read in the same way.
 
 ## Battles
 
@@ -308,16 +337,16 @@ The Status screen has everything about a character. Its pages are read as you mo
 Here you propose a bill, such as better goods in the shops or stronger enemies, and a room full of senators votes on it. Every senator has an opinion. You can change it with gifts.
 
 1. Talk to the Assembly's shopkeeper in the hub and pick a character. The bill costs that character's Mana.
-2. Choose a bill. You hear its name, cost and description. F12 repeats it.
-3. In the Assembly room, press **F11** to go through the senators. You hear each one's name and class, how likely they are to vote yes, and what they would like to be given.
-4. Press **F12** to offer the chosen senator an item. Let go of the movement keys first. Each item in your list tells you how that senator would react.
-5. Press **I** for the menu with Begin the Vote and Exit the Assembly.
+2. Choose a bill. You hear its name, its cost, the Mana your character has, and a description. F12 repeats it. Some bills open another list first, such as the sub classes you can pick from.
+3. When you enter the Assembly room, you hear the bill and how many senators lean towards yes or no. Press **F11** to go through the senators. You hear each one's name and class, how likely they are to vote yes, and what they would like to be given.
+4. Press **F12** to offer the chosen senator an item. Let go of the movement keys first. Each item in your list tells you how that senator would react. After a gift you hear the senator's new opinion.
+5. Press **I** for the menu with Begin the Vote and Exit the Assembly. After the vote you hear the result, with the votes for and against. Some senators' votes count for more than others.
 
 If the vote fails, you may be able to give up, pay, or persuade the senators by force. That last one is a battle. On the payment screen you hear the amount you are offering, your HL and the chance of approval as you change it.
 
 ## What is not covered yet
 
-- Some screens are silent or only partly read, among them the Data Shop's record pages, Nether Research details and Interrogation results. Press T there.
+- Some screens are silent or only partly read, among them the Data Shop's record pages and Nether Research details. Press T there.
 - Placing objects in the Netherworld Editor isn't supported.
 - Objects in the hub that the mod doesn't recognise aren't named.
 - Movies and pictures aren't described.

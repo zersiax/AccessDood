@@ -8,6 +8,24 @@ pub(crate) const STRATEGY_ASSEMBLY_VTABLE_OFFSET: usize = 0x98_D1F8;
 
 pub(crate) const STRATEGY_ASSEMBLY_CHARACTER_CONTROL_OFFSET: usize = 0x2_91E8;
 
+/// The Assembly's own screen holds the same lists as the shared layout, but
+/// this much earlier.
+pub(crate) const STRATEGY_ASSEMBLY_LAYOUT_SHIFT: usize = 0x2_9148;
+
+pub(crate) const STRATEGY_ASSEMBLY_LIVE_SIZE: usize = 0x4_0250;
+
+pub(crate) const STRATEGY_ASSEMBLY_LIVE_CHARACTER_OFFSET: usize = 0x4_01E8;
+
+pub(crate) const STRATEGY_ASSEMBLY_LIVE_COST_FACTOR_OFFSET: usize = 0x4_0208;
+
+pub(crate) const STRATEGY_ASSEMBLY_COST_OFFSET: usize = 0xB_0040;
+
+pub(crate) const STRATEGY_ASSEMBLY_COST_PROLOGUE: [u8; 16] = [
+    0x44, 0x8B, 0x09, 0x4C, 0x8B, 0xD2, 0x41, 0x81, 0xF9, 0x18, 0x04, 0x00, 0x00, 0x0F, 0x84, 0xB6,
+];
+
+pub(crate) type StrategyAssemblyCostFn = unsafe extern "system" fn(usize, usize, usize) -> u32;
+
 pub(crate) const STRATEGY_ASSEMBLY_BILL_RENDER_OFFSET: usize = 0x68_5360;
 
 pub(crate) const STRATEGY_ASSEMBLY_BILL_RENDER_PATCH_LEN: usize = 17;
@@ -57,9 +75,9 @@ pub(crate) const STRATEGY_ASSEMBLY_ROOM_BRIBE_ITEM_STATE: i32 = 2;
 
 pub(crate) const STRATEGY_ASSEMBLY_ROOM_VOTE_MENU_STATE: i32 = 4;
 
-pub(crate) const STRATEGY_ASSEMBLY_ROOM_REJECTION_MENU_STATE: i32 = 10;
+pub(crate) const STRATEGY_ASSEMBLY_ROOM_REJECTION_MENU_STATE: i32 = 9;
 
-pub(crate) const STRATEGY_ASSEMBLY_ROOM_PAYMENT_STATE: i32 = 13;
+pub(crate) const STRATEGY_ASSEMBLY_ROOM_PAYMENT_STATE: i32 = 12;
 
 pub(crate) const STRATEGY_ASSEMBLY_ROOM_STATE_TRANSITION_OFFSET: usize = 0x49_D590;
 
@@ -361,14 +379,6 @@ pub(crate) fn strategy_assembly_room_base_yes_chance(viewpoint: i16) -> u8 {
     (i32::from(viewpoint) + 50).clamp(2, 97) as u8
 }
 
-pub(crate) fn strategy_assembly_room_bribe_priority(viewpoint: i16) -> &'static str {
-    match viewpoint {
-        i16::MIN..=4 => "high",
-        5..=25 => "medium",
-        26..=i16::MAX => "low",
-    }
-}
-
 pub(crate) fn strategy_assembly_bribe_item_category(item_type: u8) -> u8 {
     const NORMALIZED_ITEM_CATEGORY_MASK: u64 = 0x0000_0002_3840_0000;
     if item_type == 9 {
@@ -450,14 +460,11 @@ pub(crate) fn strategy_assembly_bribe_reaction_fallback(index: usize) -> String 
 
 pub(crate) fn format_strategy_assembly_bribe_delta(delta: i32) -> String {
     match delta.cmp(&0) {
-        std::cmp::Ordering::Greater => format!(" Expected viewpoint change: plus {}.", delta),
+        std::cmp::Ordering::Greater => format!(" Opinion plus {}.", delta),
         std::cmp::Ordering::Less => {
-            format!(
-                " Expected viewpoint change: minus {}.",
-                delta.unsigned_abs()
-            )
+            format!(" Opinion minus {}.", delta.unsigned_abs())
         }
-        std::cmp::Ordering::Equal => " Expected viewpoint change: none.".to_string(),
+        std::cmp::Ordering::Equal => " Opinion unchanged.".to_string(),
     }
 }
 
@@ -674,40 +681,12 @@ pub(crate) unsafe fn strategy_assembly_bribe_item_delta(
     Some(delta)
 }
 
-pub(crate) fn strategy_assembly_bribe_candidate_matches(
-    state: i32,
-    candidate_control: usize,
-    expected_control: usize,
-    live_selected: i32,
-    candidate_selected: i32,
-) -> bool {
-    state == STRATEGY_ASSEMBLY_ROOM_BRIBE_ITEM_STATE
-        && candidate_control == expected_control
-        && live_selected == candidate_selected
-}
-
-pub(crate) unsafe fn strategy_assembly_bribe_item_detail_for_candidate(
-    candidate: &MenuSpeechCandidate,
+pub(crate) unsafe fn strategy_assembly_bribe_item_detail(
+    base: usize,
+    root: usize,
+    target_slot: usize,
+    item: usize,
 ) -> Option<String> {
-    let base = module_base().ok()?;
-    let (root, state, target_slot) = strategy_assembly_room_runtime(base)?;
-    let expected_control = root.checked_add(STRATEGY_ASSEMBLY_ROOM_BRIBE_CONTROL_OFFSET)?;
-    let selected = read_i32(candidate.control.checked_add(MENU_SELECTED_FIELD_OFFSET)?)?;
-    if !strategy_assembly_bribe_candidate_matches(
-        state,
-        candidate.control,
-        expected_control,
-        selected,
-        candidate.selected,
-    ) {
-        return None;
-    }
-    let target_slot = target_slot?;
-    let raw_capacity = read_i32(candidate.control.checked_add(0x0C)?).unwrap_or(-1);
-    let (item, _, item_label) = compact_control_selected_item(base, candidate.control)?;
-    if !menu_item_labels_match(&candidate.label, &item_label) {
-        return None;
-    }
     let actor = base
         .checked_add(HUB_ACTOR_POOL_OFFSET)?
         .checked_add(target_slot.checked_mul(HUB_ACTOR_STRIDE)?)?;
@@ -729,7 +708,8 @@ pub(crate) unsafe fn strategy_assembly_bribe_item_detail_for_candidate(
     if reaction.is_empty() {
         return None;
     }
-    let mut detail = format!("Senator reaction: {}.", reaction);
+    let mut detail = String::new();
+    push_sentence(&mut detail, reaction);
     if reaction_index <= 4 {
         if let Some(delta) = delta {
             let progress = strategy_assembly_room_progress_state(base).and_then(
@@ -766,20 +746,6 @@ pub(crate) unsafe fn strategy_assembly_bribe_item_detail_for_candidate(
         detail.push(' ');
         detail.push_str(effect);
     }
-    log_line(&format!(
-        "strategy_assembly_bribe_item_detail root=0x{:X} slot={} control=0x{:X} raw_capacity={} visible_count={} selected={} item=0x{:X} item_id={} delta={:?} reaction_index={} detail={:?}",
-        root,
-        target_slot,
-        candidate.control,
-        raw_capacity,
-        candidate.count,
-        selected,
-        item,
-        item_id,
-        delta,
-        reaction_index,
-        detail
-    ));
     Some(detail)
 }
 
@@ -811,10 +777,9 @@ pub(crate) fn format_strategy_assembly_room_actor_viewpoint(
         actor.viewpoint_label.trim().trim_end_matches('.')
     };
     format!(
-        " Likely vote: {}. Base yes chance about {} percent. Suggested bribe priority: {}.",
+        " {}, about {} percent yes.",
         label,
         strategy_assembly_room_base_yes_chance(viewpoint),
-        strategy_assembly_room_bribe_priority(viewpoint),
     )
 }
 
@@ -836,13 +801,8 @@ pub(crate) fn format_strategy_assembly_room_actor_selection(
     if actor.speakers_active {
         message.push_str(" Status: Speakers active; voting power is doubled.");
     }
-    message.push_str(&format!(
-        " Room grid {}, {}, {} of {}. Press F12 to open this senator's bribe items.",
-        actor.tile_x,
-        actor.tile_y,
-        selected + 1,
-        count
-    ));
+    push_sentence(&mut message, &actor.preference_text);
+    message.push_str(&format!(" {} of {}.", selected + 1, count));
     message
 }
 
@@ -1662,14 +1622,31 @@ pub(crate) unsafe fn build_strategy_assembly_room_action_speech_snapshot(
     })
 }
 
+/// Fills the game's "Approval Rate: %3d％" text with the number.
+pub(crate) fn strategy_assembly_approval_text(template: &str, rate: u32) -> String {
+    let template = template.trim().trim_end_matches('.');
+    if template.contains("%3d") {
+        template
+            .replace("%3d", &rate.to_string())
+            .replace(" ％", " percent")
+            .replace('％', " percent")
+    } else {
+        format!("{}: {} percent", template, rate)
+    }
+}
+
 pub(crate) fn format_strategy_assembly_room_payment_values(
     amount: i64,
     approval_rate: Option<u32>,
     approval_label: &str,
 ) -> String {
     match approval_rate {
-        Some(rate) => format!("{} HL. {}: {} percent.", amount, approval_label, rate),
-        None => format!("{} HL. {} unavailable.", amount, approval_label),
+        Some(rate) => format!(
+            "{} HL. {}.",
+            amount,
+            strategy_assembly_approval_text(approval_label, rate)
+        ),
+        None => format!("{} HL. Approval rate unavailable.", amount),
     }
 }
 
@@ -1812,6 +1789,19 @@ pub(crate) unsafe fn strategy_assembly_room_roster(
     Ok((slots, player_index))
 }
 
+unsafe fn strategy_assembly_room_actor_preference(module: usize, actor: usize) -> Option<String> {
+    let record = read_usize(actor.checked_add(STRATEGY_ASSEMBLY_ROOM_SENATOR_RECORD_PTR_OFFSET)?)?;
+    if record < 0x10000 {
+        return None;
+    }
+    let master = strategy_assembly_senator_master(module, read_i16(record)? as u16)?;
+    let preference =
+        read_u8(master.checked_add(STRATEGY_ASSEMBLY_SENATOR_MASTER_PREFERENCE_OFFSET)?)?;
+    Some(strategy_assembly_senator_preference_text(
+        module, preference,
+    ))
+}
+
 pub(crate) unsafe fn collect_strategy_assembly_room_actors(
     pool: usize,
 ) -> Vec<StrategyAssemblyRoomActor> {
@@ -1854,6 +1844,8 @@ pub(crate) unsafe fn collect_strategy_assembly_room_actors(
                 Some((value, label)) => (Some(value), label),
                 None => (None, String::new()),
             };
+        let preference_text =
+            strategy_assembly_room_actor_preference(module, actor).unwrap_or_default();
         let sleeping = strategy_assembly_room_character_status_active(
             module,
             character,
@@ -1890,6 +1882,7 @@ pub(crate) unsafe fn collect_strategy_assembly_room_actors(
             class_name,
             viewpoint,
             viewpoint_label,
+            preference_text,
             sleeping,
             drunk,
             speakers_active,
@@ -1935,7 +1928,7 @@ pub(crate) unsafe fn refresh_strategy_assembly_room_actors(
     if list_changed {
         for (index, actor) in candidates.iter().enumerate() {
             log_line(&format!(
-                "strategy_assembly_room_actor rank={} selected={} slot={} actor=0x{:X} character=0x{:X} character_id={} name={:?} class={:?} viewpoint={:?} viewpoint_label={:?} base_yes_chance={:?} bribe_priority={:?} sleeping={} drunk={} speakers={} tile=({},{})",
+                "strategy_assembly_room_actor rank={} selected={} slot={} actor=0x{:X} character=0x{:X} character_id={} name={:?} class={:?} viewpoint={:?} viewpoint_label={:?} base_yes_chance={:?} sleeping={} drunk={} speakers={} tile=({},{})",
                 index + 1,
                 index == selected,
                 actor.slot,
@@ -1947,7 +1940,6 @@ pub(crate) unsafe fn refresh_strategy_assembly_room_actors(
                 actor.viewpoint,
                 actor.viewpoint_label,
                 actor.viewpoint.map(strategy_assembly_room_base_yes_chance),
-                actor.viewpoint.map(strategy_assembly_room_bribe_priority),
                 actor.sleeping,
                 actor.drunk,
                 actor.speakers_active,
@@ -2943,9 +2935,45 @@ pub(crate) unsafe fn strategy_assembly_wish_name(base: usize, record: usize) -> 
     None
 }
 
-pub(crate) unsafe fn strategy_assembly_bill_cost(record: usize) -> Option<u32> {
-    read_u32(record.checked_add(STRATEGY_ASSEMBLY_WISH_COST_OFFSET)?)
+/// Distance between the shared layout and the lists of this screen.
+pub(crate) unsafe fn strategy_assembly_layout_shift(root: usize) -> usize {
+    if assembly_ui_is_root(root) {
+        STRATEGY_ASSEMBLY_LAYOUT_SHIFT
+    } else {
+        0
+    }
+}
+
+pub(crate) unsafe fn strategy_assembly_selected_character(root: usize) -> Option<usize> {
+    let offset = if assembly_ui_is_root(root) {
+        STRATEGY_ASSEMBLY_LIVE_CHARACTER_OFFSET
+    } else {
+        STRATEGY_ASSEMBLY_SELECTED_CHARACTER_OFFSET
+    };
+    read_usize(root.checked_add(offset)?).filter(|character| *character >= 0x10000)
+}
+
+pub(crate) unsafe fn strategy_assembly_bill_cost(
+    base: usize,
+    root: usize,
+    record: usize,
+    character: Option<usize>,
+) -> Option<u32> {
+    let listed = read_u32(record.checked_add(STRATEGY_ASSEMBLY_WISH_COST_OFFSET)?)
+        .filter(|cost| *cost <= STRATEGY_ASSEMBLY_MAX_COST);
+    let Some(character) = character.filter(|_| assembly_ui_is_root(root)) else {
+        return listed;
+    };
+    let address = base.checked_add(STRATEGY_ASSEMBLY_COST_OFFSET)?;
+    if read_byte_block::<16>(address) != Some(STRATEGY_ASSEMBLY_COST_PROLOGUE) {
+        return listed;
+    }
+    let factor = read_usize(root.checked_add(STRATEGY_ASSEMBLY_LIVE_COST_FACTOR_OFFSET)?)?;
+    // Some bills cost more for a character who has passed them before.
+    let cost: StrategyAssemblyCostFn = std::mem::transmute(address);
+    Some(cost(record, character, factor))
         .filter(|cost| *cost <= STRATEGY_ASSEMBLY_MAX_COST)
+        .or(listed)
 }
 
 pub(crate) unsafe fn build_strategy_assembly_speech_snapshot(
@@ -2966,7 +2994,7 @@ pub(crate) unsafe fn build_strategy_assembly_speech_snapshot(
     let (control, _vtable, count, selected, _allocation) =
         strategy_assembly_active_control(base, root, state)?;
     let row = root
-        .checked_add(STRATEGY_ASSEMBLY_BILL_ROWS_OFFSET)?
+        .checked_add(STRATEGY_ASSEMBLY_BILL_ROWS_OFFSET - strategy_assembly_layout_shift(root))?
         .checked_add((selected as usize).checked_mul(STRATEGY_ASSEMBLY_BILL_ROW_STRIDE)?)?;
     let record = read_usize(row)?;
     if record < 0x10000 || !is_readable_range(record, 0x80) {
@@ -2976,9 +3004,9 @@ pub(crate) unsafe fn build_strategy_assembly_speech_snapshot(
     let status_code = read_i32(row.checked_add(0x0C)?)?;
     let label = strategy_assembly_wish_name(base, record)?;
     let description = facility_common_help_text().unwrap_or_default();
-    let cost = strategy_assembly_bill_cost(record)?;
-    let character = read_usize(root.checked_add(STRATEGY_ASSEMBLY_SELECTED_CHARACTER_OFFSET)?)?;
-    let current_mana = read_character_mana(character);
+    let character = strategy_assembly_selected_character(root);
+    let cost = strategy_assembly_bill_cost(base, root, record, character)?;
+    let current_mana = character.and_then(|character| read_character_mana(character));
 
     Some(StrategyAssemblySpeechSnapshot {
         root,
@@ -3024,6 +3052,12 @@ pub(crate) fn format_strategy_assembly_speech(
         }
         return message;
     }
+    if same_row && previous.is_some_and(|previous| previous.status_code == current.status_code) {
+        // Only the help text arrived later than the row.
+        let mut message = String::new();
+        push_sentence(&mut message, &current.description);
+        return message;
+    }
 
     let mut message = format!(
         "{}, {} of {}.",
@@ -3041,9 +3075,16 @@ pub(crate) fn format_strategy_assembly_speech(
         if current.cost > mana {
             message.push_str(" Insufficient Mana.");
         }
+    } else if current.status_code == 1 {
+        message.push_str(" Insufficient Mana.");
     }
     if current.status_code >= 2 && current.cost <= current.current_mana.unwrap_or(u32::MAX) {
-        message.push_str(" Currently unavailable.");
+        message.push_str(match current.status_code {
+            8 => " Not available on Prinny Day.",
+            0x0B => " Not available during the Asagi Festival.",
+            0x0C | 0x0D => " You don't have the required items.",
+            _ => " Currently unavailable.",
+        });
     }
     append_record_panel_description(&mut message, &current.description);
     message
@@ -3128,6 +3169,21 @@ pub(crate) fn format_strategy_assembly_senator_preference(
     }
 }
 
+pub(crate) unsafe fn strategy_assembly_senator_preference_text(
+    base: usize,
+    preference: u8,
+) -> String {
+    let preference_label = localized_ui_string_by_id(
+        base,
+        strategy_assembly_senator_preference_string_id(preference),
+    )
+    .unwrap_or_else(|| strategy_assembly_senator_preference_fallback(preference).to_string());
+    let preference_template =
+        localized_ui_string_by_id(base, STRATEGY_ASSEMBLY_SENATOR_PREFERENCE_FORMAT_STRING_ID)
+            .unwrap_or_else(|| "Prefers: %s".to_string());
+    format_strategy_assembly_senator_preference(&preference_template, &preference_label)
+}
+
 pub(crate) unsafe fn strategy_assembly_senator_master(
     base: usize,
     senator_id: u16,
@@ -3187,16 +3243,7 @@ pub(crate) unsafe fn build_strategy_assembly_senator_speech_snapshot(
     let class_label =
         localized_ui_string_by_id(base, strategy_assembly_senator_class_string_id(class_rank))
             .unwrap_or_default();
-    let preference_label = localized_ui_string_by_id(
-        base,
-        strategy_assembly_senator_preference_string_id(preference),
-    )
-    .unwrap_or_else(|| strategy_assembly_senator_preference_fallback(preference).to_string());
-    let preference_template =
-        localized_ui_string_by_id(base, STRATEGY_ASSEMBLY_SENATOR_PREFERENCE_FORMAT_STRING_ID)
-            .unwrap_or_else(|| "Prefers: %s".to_string());
-    let preference_text =
-        format_strategy_assembly_senator_preference(&preference_template, &preference_label);
+    let preference_text = strategy_assembly_senator_preference_text(base, preference);
     let description = facility_common_help_text().unwrap_or_default();
 
     Some(StrategyAssemblySenatorSpeechSnapshot {
@@ -3307,7 +3354,7 @@ pub(crate) unsafe fn poll_strategy_assembly_speech(frame: u64, suppress_speech: 
         ));
         return;
     }
-    if !facility_inner_input_is_recent(frame) {
+    if !assembly_ui_is_live() && !facility_inner_input_is_recent(frame) {
         return;
     }
     if state != STRATEGY_ASSEMBLY_BILL_LIST_STATE {
@@ -3319,7 +3366,7 @@ pub(crate) unsafe fn poll_strategy_assembly_speech(frame: u64, suppress_speech: 
         reset_strategy_assembly_bill_speech();
         return;
     };
-    let message = {
+    let (message, interrupt) = {
         let Ok(mut last) = strategy_assembly_speech_last().lock() else {
             return;
         };
@@ -3327,10 +3374,18 @@ pub(crate) unsafe fn poll_strategy_assembly_speech(frame: u64, suppress_speech: 
             return;
         }
         let message = format_strategy_assembly_speech(last.as_ref(), &snapshot);
+        // Opening the list must not cut off what led there, and a late help
+        // text must not cut off its own row.
+        let interrupt = last
+            .as_ref()
+            .is_some_and(|previous| previous.selected != snapshot.selected);
         *last = Some(snapshot.clone());
-        message
+        (message, interrupt)
     };
-    let spoken = speak(&message, true);
+    if message.is_empty() {
+        return;
+    }
+    let spoken = speak(&message, interrupt);
     log_line(&format!(
         "strategy_assembly_speak frame={} root=0x{:X} state={} control=0x{:X} selected={} count={} record=0x{:X} id={} status={} cost={} mana={:?} speech={} message={:?}",
         frame,
@@ -3589,20 +3644,28 @@ pub(crate) unsafe fn strategy_assembly_active_control(
         ),
         _ => return None,
     };
-    let control = root.checked_add(control_offset)?;
+    let live_bills = state == STRATEGY_ASSEMBLY_BILL_LIST_STATE && assembly_ui_is_root(root);
+    let shift = if live_bills {
+        STRATEGY_ASSEMBLY_LAYOUT_SHIFT
+    } else {
+        0
+    };
+    let control = root.checked_add(control_offset - shift)?;
     let allocation = allocation_base_for_address(root);
     if root < 0x10000 || allocation == 0 || !is_readable_range(root, 1) {
         return None;
     }
     let vtable = read_usize(control)?;
-    let count = read_i32(root.checked_add(count_offset)?)?;
-    let selected = read_i32(root.checked_add(selected_offset)?)?;
+    let count = read_i32(root.checked_add(count_offset - shift)?)?;
+    let selected = read_i32(root.checked_add(selected_offset - shift)?)?;
     if !is_probable_game_vtable(vtable, base)
         || !strategy_assembly_list_position_is_valid(count, selected, maximum)
     {
         return None;
     }
-    let required_end = if state == STRATEGY_ASSEMBLY_BILL_LIST_STATE {
+    let required_end = if live_bills {
+        root.checked_add(STRATEGY_ASSEMBLY_LIVE_SIZE - 1)?
+    } else if state == STRATEGY_ASSEMBLY_BILL_LIST_STATE {
         root.checked_add(STRATEGY_ASSEMBLY_UI_SNAPSHOT_SIZE.checked_sub(1)?)?
     } else {
         root.checked_add(STRATEGY_ASSEMBLY_SENATOR_ROWS_OFFSET)?
@@ -3625,7 +3688,7 @@ pub(crate) unsafe fn capture_strategy_assembly_render_owner(
     source: &str,
     call: u64,
 ) -> bool {
-    if !strategy_assembly_activation_is_current() {
+    if !strategy_assembly_activation_is_current() && !assembly_ui_is_live() {
         return false;
     }
     let Ok(base) = module_base() else {
@@ -4109,6 +4172,9 @@ pub(crate) fn clear_strategy_assembly_owner(frame: u64, root: usize, source: &st
 }
 
 pub(crate) unsafe fn poll_strategy_assembly_owner(frame: u64) {
+    if poll_assembly_ui(frame) {
+        return;
+    }
     if !strategy_assembly_activation_is_current() {
         if STRATEGY_ASSEMBLY_FALLBACK_ACTIVATION_FRAME.load(Ordering::SeqCst) != 0 {
             reset_strategy_assembly_fallback_observation(0);

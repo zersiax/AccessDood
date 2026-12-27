@@ -326,9 +326,25 @@ fn index_dialogue(bytes: &[u8]) -> DialogueIndex {
     let mut voices: BTreeMap<String, Option<BTreeSet<u32>>> = BTreeMap::new();
     let mut previous_end = 0;
 
-    for group in rows.chunk_by(|left, right| left.end == right.start) {
+    let groups: Vec<(usize, usize)> = rows
+        .chunk_by(|left, right| left.end == right.start)
+        .scan(0, |first, group| {
+            let range = (*first, *first + group.len());
+            *first = range.1;
+            Some(range)
+        })
+        .collect();
+    for (first, last) in groups {
+        let start = rows[first].start;
+        let (voice, text_start) = dialogue_voice::voice_before_dialogue(bytes, previous_end, start);
+        if text_start != start {
+            if let Some(row) = read_row(bytes, text_start).filter(|row| row.end == rows[first].end)
+            {
+                rows[first] = row;
+            }
+        }
+        let group = &rows[first..last];
         let group_end = group[group.len() - 1].end;
-        let voice = dialogue_voice::voice_id_before_dialogue(&bytes[previous_end..group[0].start]);
         previous_end = group_end;
         let overflow = read_overflow(bytes, group_end);
         let mut is_initial = false;

@@ -411,7 +411,7 @@ unsafe fn trophy_label(base: usize, record: usize) -> Option<String> {
     })
 }
 
-unsafe fn innocent_label(base: usize, slot: usize) -> Option<String> {
+pub(crate) unsafe fn innocent_label(base: usize, slot: usize) -> Option<String> {
     let id = read_u32(slot.checked_add(ITEM_INSTANCE_INNOCENT_ID_OFFSET)?)?;
     if id == 0 {
         return Some("Empty slot".to_string());
