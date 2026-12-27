@@ -141,7 +141,16 @@ fn subtitle_voice_index_distinguishes_real_voiced_and_unvoiced_dialogue() {
         &[200055]
     );
     let voiced = dialogue_index().voiced.len();
-    assert!(voiced > 35_000, "only {voiced} voiced messages");
+    assert!(voiced > 30_000, "only {voiced} voiced messages");
+    // These play silence or a short reaction, so nobody speaks the words.
+    for message in [
+        "Killia, you've won. I shall excuse them from being re-educated.",
+        "I can't wait to see the despair on all the students' faces when they find out",
+        "Can we just start the tests already?",
+        "Bring it on!",
+    ] {
+        assert!(dialogue_voice_ids(message).is_empty(), "{message}");
+    }
     assert!(dialogue_voice_ids("Unknown dynamically generated dialogue.").is_empty());
 }
 

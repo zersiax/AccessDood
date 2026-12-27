@@ -159,10 +159,7 @@ pub(crate) unsafe fn dialogue_voice_matches_controller(controller: usize, ids: &
         read_usize(entry).is_some_and(|resource| resource >= 0x10000)
             && (state == Some(1)
                 || read_usize(entry.saturating_add(8)).is_some_and(|playback| playback >= 0x10000))
-            && read_u32(entry.saturating_add(0x10)).is_some_and(|clip| {
-                ids.iter()
-                    .any(|id| dialogue_voice::clip_plays_line(clip, *id))
-            })
+            && read_u32(entry.saturating_add(0x10)).is_some_and(|clip| ids.contains(&clip))
     })
 }
 
@@ -180,8 +177,10 @@ pub(crate) fn drain_dialogue_speech() {
     DIALOGUE_LAST_SPOKEN_HASH.store(hash_text(&message), Ordering::SeqCst);
     if !enabled {
         log_line(&format!(
-            "dialogue_speech_suppressed frame={} reason=voiced_subtitles_disabled",
-            PRESENT_FRAMES.load(Ordering::SeqCst)
+            "dialogue_speech_suppressed frame={} reason=voiced_subtitles_disabled clips={:?} text={:?}",
+            PRESENT_FRAMES.load(Ordering::SeqCst),
+            dialogue_voice_ids(&message),
+            message
         ));
         return;
     }

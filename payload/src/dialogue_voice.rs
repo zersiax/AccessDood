@@ -15,7 +15,7 @@ fn read_commands(bytes: &[u8], mut cursor: usize, end: usize) -> Option<(Option<
             6 => {
                 let id = bytes.get(cursor..cursor + 4)?;
                 let id = u32::from_le_bytes(id.try_into().ok()?);
-                voice = (id > 0 && id <= i32::MAX as u32).then_some(id);
+                voice = clip_speaks_the_line(id).then_some(id);
                 4
             }
             // A new page, choice list or script: an earlier voice is over.
@@ -50,13 +50,12 @@ fn read_commands(bytes: &[u8], mut cursor: usize, end: usize) -> Option<(Option<
     Some((voice, cursor))
 }
 
-/// The game swaps a few clips for another version of the same line.
-pub fn clip_plays_line(clip: u32, line: u32) -> bool {
-    clip == line
-        || matches!(
-            (line, clip),
-            (0x0858_FE56, 0x0859_023D) | (0x0858_FE52, 0x0858_FE53) | (0x0858_FE54, 0x0859_0239)
-        )
+/// Many lines without voice acting still play a clip: silence, or a short
+/// reaction such as a laugh. Those lines must be read.
+fn clip_speaks_the_line(clip: u32) -> bool {
+    const SILENCE: u32 = 100_000;
+    const FIRST_REACTION: u32 = 10_000_000;
+    clip > 0 && clip < FIRST_REACTION && clip != SILENCE
 }
 
 #[cfg(test)]
@@ -110,10 +109,16 @@ mod tests {
     }
 
     #[test]
-    fn swapped_clips_still_belong_to_their_line() {
-        assert!(clip_plays_line(200124, 200124));
-        assert!(clip_plays_line(0x0859_023D, 0x0858_FE56));
-        assert!(!clip_plays_line(0x0858_FE56, 0x0859_023D));
-        assert!(!clip_plays_line(200125, 200124));
+    fn silent_and_reaction_clips_do_not_count_as_voice() {
+        let play = |clip: u32| {
+            let mut commands = vec![6];
+            commands.extend(clip.to_le_bytes());
+            voice(&commands)
+        };
+        assert_eq!(play(100_000), None);
+        assert_eq!(play(10_010_002), None);
+        assert_eq!(play(142_140_001), None);
+        assert_eq!(play(100_001), Some(100_001));
+        assert_eq!(play(9_200_136), Some(9_200_136));
     }
 }
