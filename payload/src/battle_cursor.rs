@@ -1478,10 +1478,18 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
         .attack_map_id
         .and_then(|pattern_id| battle_attack_map_pattern(base, pattern_id));
     let mode_detail = if announce_mode {
-        attack_pattern
+        let shape = attack_pattern
             .as_ref()
-            .and_then(format_battle_attack_map_shape)
-            .unwrap_or_default()
+            .and_then(format_battle_attack_map_shape);
+        let reach = (manager_kind == BATTLE_SKILL_TARGET_MANAGER_KIND
+            && target_context != Some(BattleTargetContext::Item))
+        .then(|| battle_skill_reach_text(manager))
+        .flatten();
+        shape
+            .into_iter()
+            .chain(reach)
+            .collect::<Vec<_>>()
+            .join(". ")
     } else {
         String::new()
     };
@@ -1561,8 +1569,18 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
     if let Some(slot) = hovered_slots.first() {
         BATTLE_QUERY_SELECTED_SLOT.store(*slot, Ordering::SeqCst);
     }
+    if announce_tile {
+        CURSOR_IS_ON_EMPTY_TILE.store(hovered_slots.is_empty(), Ordering::SeqCst);
+    }
     let base_panel =
         selected_target.is_none() && battle_cursor_is_base_panel(manager, cursor_x, cursor_y);
+    let panel = if base_panel {
+        Some(BattlePanel::Base)
+    } else if selected_target.is_none() {
+        battle_panel_at(base, (cursor_x, cursor_y))
+    } else {
+        None
+    };
     let geo_panel = read_battle_geo_panel_color(base, cursor_x, cursor_y);
     let active_unit =
         read_i32(manager.saturating_add(BATTLE_ACTIVE_UNIT_INDEX_OFFSET)).unwrap_or(-1);
@@ -1643,6 +1661,15 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
                     announce_mode,
                 )
             });
+        // A tile a Geo effect closes off has no path; the effect is the reason.
+        let refusal = units
+            .iter()
+            .find(|unit| active_unit >= 0 && unit.slot == active_unit as usize)
+            .filter(|_| !current_position)
+            .and_then(|unit| geo_entry_refusal(base, unit, (cursor_x, cursor_y)));
+        if refusal.is_some() {
+            movement_status = refusal;
+        }
     }
     let primary_status = if manager_kind == BATTLE_MOVE_TARGET_MANAGER_KIND {
         movement_status.as_deref().unwrap_or("")
@@ -1676,7 +1703,7 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
             cursor_y,
             &hovered_slots,
             &units,
-            base_panel,
+            panel,
             geo_panel,
             tile_height,
             origin_height,
@@ -1692,7 +1719,7 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
             cursor_y,
             &hovered_slots,
             &units,
-            base_panel,
+            panel,
             geo_panel,
             tile_height,
             origin_height,
@@ -1705,7 +1732,7 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
             manager,
             &hovered_slots,
             &units,
-            base_panel,
+            panel,
             geo_panel,
             battle_unit_narration_detail(narration),
             true,
@@ -1888,6 +1915,10 @@ pub(crate) fn format_battle_cursor_unit_description(
         }
     }
     message.push('.');
+    if let Some(effect) = item_symbol_effect(unit.character_id) {
+        message.push(' ');
+        message.push_str(effect);
+    }
     message
 }
 
@@ -1898,7 +1929,7 @@ pub(crate) unsafe fn format_battle_cursor_announcement(
     cursor_y: i32,
     hovered_slots: &[usize],
     units: &[BattleUnitProbe],
-    base_panel: bool,
+    panel: Option<BattlePanel>,
     geo_panel: Option<BattleGeoColor>,
     tile_height: Option<i16>,
     origin_height: Option<i16>,
@@ -1922,7 +1953,7 @@ pub(crate) unsafe fn format_battle_cursor_announcement(
     }
     if let Some(hazard) = battle_tile_hazard(base, cursor_x, cursor_y) {
         message.push(' ');
-        message.push_str(hazard);
+        message.push_str(&hazard);
     }
     let unit_detail = battle_unit_narration_detail(narration);
     let include_empty = narration == BattleTileNarration::Advanced || status.is_empty();
@@ -1931,7 +1962,7 @@ pub(crate) unsafe fn format_battle_cursor_announcement(
         manager,
         hovered_slots,
         units,
-        base_panel,
+        panel,
         geo_panel,
         unit_detail,
         include_empty,
@@ -1948,7 +1979,7 @@ pub(crate) unsafe fn format_battle_cursor_contents_announcement(
     manager: usize,
     hovered_slots: &[usize],
     units: &[BattleUnitProbe],
-    base_panel: bool,
+    panel: Option<BattlePanel>,
     geo_panel: Option<BattleGeoColor>,
     detail: BattleUnitNarrationDetail,
     include_empty: bool,
@@ -1959,7 +1990,7 @@ pub(crate) unsafe fn format_battle_cursor_contents_announcement(
         .filter_map(|slot| units.iter().find(|unit| unit.slot == *slot))
         .collect::<Vec<_>>();
     if hovered.is_empty() {
-        if !base_panel && include_empty {
+        if panel.is_none() && include_empty {
             if !message.is_empty() {
                 message.push(' ');
             }
@@ -1976,7 +2007,7 @@ pub(crate) unsafe fn format_battle_cursor_contents_announcement(
             let (name, class_name) = battle_unit_identity(manager, unit);
             let geo_effect_name = unit
                 .geo_symbol
-                .then(|| battle_geo_effect_name(base, unit.geo_effect_id))
+                .then(|| battle_geo_symbol_effect(base, unit.geo_effect_id))
                 .flatten();
             if !message.is_empty() {
                 message.push(' ');
@@ -2001,11 +2032,12 @@ pub(crate) unsafe fn format_battle_cursor_contents_announcement(
             }
         }
     }
-    if base_panel {
+    if let Some(panel) = panel {
         if !message.is_empty() {
             message.push(' ');
         }
-        message.push_str("Base Panel.");
+        message.push_str(panel.label());
+        message.push('.');
     }
     if let Some(color) = geo_panel {
         if !message.is_empty() {

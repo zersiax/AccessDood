@@ -118,9 +118,12 @@ impl HubInteractableActor {
         town_destination_catalog().get(self.destination_index)
     }
 
-    fn accessible_name(&self) -> &'static str {
-        self.destination()
-            .map_or("Treasure chest", hub_destination_accessible_name)
+    fn accessible_name(&self) -> &str {
+        match (&self.name, self.destination()) {
+            (Some(name), _) => name,
+            (None, Some(destination)) => hub_destination_accessible_name(destination),
+            (None, None) => "Treasure chest",
+        }
     }
 
     fn catalog_name(&self) -> &'static str {
@@ -258,7 +261,8 @@ pub(crate) unsafe fn collect_hub_interactable_actors(
         return Err(format!("hub actor pool is unreadable: 0x{:X}", pool));
     }
 
-    let in_hub = read_u8(module + GAME_SCENE_KIND_GLOBAL_OFFSET) == Some(0);
+    let in_rest_area = in_item_world_rest_area(module);
+    let in_hub = read_u8(module + GAME_SCENE_KIND_GLOBAL_OFFSET) == Some(0) || in_rest_area;
     let mut active_slots = 0usize;
     let mut candidates = Vec::new();
     for slot in 0..HUB_ACTOR_POOL_COUNT {
@@ -283,10 +287,24 @@ pub(crate) unsafe fn collect_hub_interactable_actors(
                 event_id,
                 character_id,
                 destination_index: usize::MAX,
+                name: None,
             });
             continue;
         }
         if event_id <= 0 {
+            continue;
+        }
+        if in_rest_area {
+            if let Some(name) = rest_area_person_name(actor) {
+                candidates.push(HubInteractableActor {
+                    slot,
+                    address: actor,
+                    event_id,
+                    character_id,
+                    destination_index: usize::MAX,
+                    name: Some(name),
+                });
+            }
             continue;
         }
         let Some((destination_index, destination)) =
@@ -304,6 +322,7 @@ pub(crate) unsafe fn collect_hub_interactable_actors(
             event_id,
             character_id,
             destination_index,
+            name: None,
         });
     }
 
@@ -537,7 +556,11 @@ pub(crate) unsafe fn activate_selected_hub_interactable(frame: u64) {
         name,
         candidate.catalog_name()
     ));
-    let opening = format!("Opening {}.", name);
+    let opening = if candidate.name.is_some() {
+        format!("Talking to {name}.")
+    } else {
+        format!("Opening {name}.")
+    };
     let spoken = speak(&opening, true);
     log_line(&format!(
         "hub interactable activation speech returned {} for {:?}",

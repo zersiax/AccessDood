@@ -20,6 +20,7 @@ This is an early release. Most of the game is covered, but not every screen. See
 - [Battles](#battles)
 - [The Attack Footprint Explorer](#the-attack-footprint-explorer)
 - [Reading a character's Status screen](#reading-a-characters-status-screen)
+- [The Chara World](#the-chara-world)
 - [The Strategy Assembly](#the-strategy-assembly)
 - [What is not covered yet](#what-is-not-covered-yet)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -133,7 +134,7 @@ These are the game's standard keyboard controls. You can change them in the game
 - F10: in battle, switch between short and detailed tile descriptions.
 - F11: next place or person in the hub, or next unit in battle. Shift+F11 goes back.
 - F12: more about whatever is selected. In the hub, go straight to what you chose with F11.
-- G: in the hub, start or stop guided walking to what you chose with F11.
+- G: in the hub, start or stop guided walking to what you chose with F11. In battle, hear about the [Geo Panels](#geo-panels-and-marked-tiles) on the map. In the [Chara World](#the-chara-world), hear where you are and what is ahead.
 - H: in the hub, list what is near you. Shift+H turns walking narration off or on.
 - I: in the Strategy Assembly room, open the voting menu. This is a game key.
 - T: read all the text on the screen.
@@ -149,6 +150,7 @@ You don't need to press anything to have menus read. Move through a menu and eac
 - Yes or No questions are read together with the answer you are on.
 - On the Equip screen, choosing a slot opens a list of items that fit it. After each item's name you hear how the character's stats would change with it, for example "DEF 20 to 24". Stats that stay the same are left out. If you have none to spare, the mod says so. Careful: confirming in that empty list takes off the item the character is wearing.
 - Dialogue is read as it appears, including tutorials and shopkeepers' greetings.
+- Some chapters open or end with a few lines of story on the screen. These are read too, if the game is set to English.
 - In conversations, the name of the character who is speaking comes before each line. The game shows a portrait instead of a name, so in a few places, where the portrait could be anyone, you hear only the line.
 
 Many story scenes have voice acting. If you'd rather listen to the actors, press **F6**. The mod then stays quiet when a line has a voice, and still reads every line that doesn't. Press F6 again to have everything read. Your choice is kept until you change it.
@@ -213,18 +215,18 @@ More of these open up as the story goes on. The most useful early ones are:
 - **Recruiter:** creates new characters. Each step is read: class, name, talent, stats, colours and the summary. F12 gives the full details of a class.
 - **Skill Shop:** spends a character's Mana on stronger skills and new Evilities. It has [its own section](#the-skill-shop).
 - **Innocent Shop:** moves Innocents, the small helpers that live inside items, from one item to another. It has [its own section](#the-innocent-shop).
-- **Item World:** lets you go inside an item and fight there to make it stronger.
+- **Item World:** lets you go inside an item and fight there to make it stronger. On each new floor you hear its number, where the Skip Gate is, and the level the item has gained so far. Standing on the Skip Gate takes you to the next floor. Between some floors you come to a rest area, where you can walk around and talk to people as in the hub. F11, F12, G and H work there too, and F1 repeats the floor, the item and who is there.
 - **Strategy Assembly:** where you propose changes and vote on them. It has [its own section](#the-strategy-assembly).
 
 The Cheat Shop, Squad Shop, Trophy Shop, Special Content Shop, Innocent Warehouse and Farm, and Netherworld Edit purchases are also read.
 
-To change what a character wears, press I for the main menu, then go to Characters. Saving is in the main menu too.
+To change what a character wears, press I for the main menu, then go to Characters. When you sort the list of items, you hear the new order. Saving is in the main menu too.
 
 ### The Skill Shop
 
 Choose what to do, then choose a character. You hear each character's name and Mana. F12 gives their stats, the Evilities they have equipped, and the others they own.
 
-- **Strengthen Skill:** each skill is read with its power, its enhancement level and the Mana the next level costs. After you choose a skill, each option tells you how the power would change. F12 adds what the skill does.
+- **Strengthen Skill:** each skill is read with the SP it costs to use, its enhancement level, the Mana the next level costs, the tiles it hits and how far it reaches. After you choose a skill, each option tells you how the SP cost would change. F12 adds what the skill does.
 - **Learn Evility:** lists the Evilities the character can learn and does not have yet. You hear the name, the Mana cost, the slot cost and what it does. The slot cost is how much room it takes when equipped.
 - **Convert Evility:** turns an Evility the character owns back into Mana. You hear how much Mana it gives.
 
@@ -265,13 +267,23 @@ Attacks don't happen until you choose Execute or End Turn.
 
 Every tile has two numbers. A and D change the first, and W and S change the second. As you move the cursor you hear the tile's numbers and what is on it. For a character or enemy you hear the name, then HP, then any ailment such as "poisoned", then which way they face.
 
-- **Z** and **X** jump to your own characters and to enemies, and to their Base Panels. The nearest comes first, counted in tiles from where you started pressing. Move the cursor yourself to start again from there. The keys also work while you choose where to move or throw, or [who to target](#attacking); there, distances count from the character who is acting.
+- **Z** and **X** jump to your own characters and to enemies, and to their Base Panels. In the Item World, Z also stops at the Skip Gate. The nearest comes first, counted in tiles from where you started pressing. Move the cursor yourself to start again from there. The keys also work while you choose where to move or throw, or [who to target](#attacking); there, distances count from the character who is acting.
 - **F11** and Shift+F11 go through all units without moving the cursor. **F12** then gives that unit's details.
 - **F10** switches between short and detailed descriptions. The detailed ones add height and full information about whoever is on the tile.
 
 ### Poison sea
 
 In some battles the low ground is flooded with poison. Everyone who stands in it at the end of a turn is poisoned, except those who fly. Tiles in it are read with "Poison sea", also while you choose where to move or throw.
+
+### Geo Panels and marked tiles
+
+Geo Panels are coloured tiles. Geo Symbols are objects that stand on them, and a symbol gives its effect to every panel of the colour it stands on. If you destroy a symbol, those panels take on the symbol's own colour.
+
+Press **G** to hear every colour on the map: what it does, how many panels it has, and how they lie. Panels that touch are one area, and each area is described as a line, a full block or a spread between two tiles, nearest first. After that come the symbols, with their position, their effect, and which panels change colour if you destroy them. To hear an effect explained, move to the symbol or to an empty panel, or choose the symbol with F11, and press **F12**.
+
+Some effects keep characters off a panel. When you choose where to move, those tiles are read with the game's own reason, such as "The No Entry effect is preventing entry!"
+
+Some Netherworlds aim effects at certain tiles. Those are read with "Within Netherworld Effect Area". G names the Netherworld effect that is active, explains it, and lists those tiles at the end.
 
 ### Moving
 
@@ -286,6 +298,8 @@ Press **X** to go through the enemies and **Z** to go through your own character
 - When you use a special skill or item, move, lift or throw, the cursor jumps to them. You then hear the same as when you move there yourself, including whether they are in range.
 - With a normal attack, your target changes to them. Those you can attack come first. After them come the others, with "Can't be attacked from here"; your target then stays as it was.
 - With skills that always start from the character using them, the cursor stays where it is and you only hear who and where they are. Use the direction keys to aim.
+
+If a special skill can't reach a tile, you hear why: how many tiles too far it is, or that the skill only works in straight lines. When you start aiming a skill that can be aimed at other tiles, you hear its range.
 
 Many special skills hit several tiles at once. You hear the shape of the area, how many tiles it covers and who is in it. To check the area tile by tile, use the [Attack Footprint Explorer](#the-attack-footprint-explorer).
 
@@ -305,9 +319,9 @@ You also hear:
 - damage, healing and defeats, with who did it and which skill they used, and whether it was a critical hit;
 - attacks that miss;
 - poison damage, and ailments such as poison, sleep or paralysis when they start and end;
-- characters who reach a new level;
+- your characters' new levels, and their weapon mastery and skills going up a level;
 - where enemies move to;
-- how full the Bonus Gauge is, and your rewards at the end. Beating enemies in style fills this gauge, and the more it fills, the more prizes you get;
+- how full the Bonus Gauge is when it changes, each Bonus you reach with its prize, and your rewards at the end. Beating enemies in style fills this gauge, and the more it fills, the more prizes you get;
 - Geo Panel effects on the tiles you visit.
 
 A lot can happen in a row, and pressing a key cuts off what is being read. Press **F1** to hear everything since your last Execute or End Turn again, including the enemy's turn. Press **Shift+F1** to go back one result at a time, starting with the latest.
@@ -332,6 +346,17 @@ The Status screen has everything about a character. Its pages are read as you mo
 - **F2** reads resistances and aptitudes. Aptitudes show how much a character gets out of the stats on equipment.
 - **F3** reads weapon mastery.
 
+## The Chara World
+
+The Chara World is a board game that trains one character. You stop the slots to get a number of steps, walk that many spaces, and the space you end on does something to you. Reach the goal before you run out of turns. You can't turn straight back, except to undo a step you just took.
+
+- When the slots stop you hear how many steps you have, which spaces each direction key leads to, how far the goal is and how many turns are left.
+- With every step you hear how many steps are left and which key to press next. Where the way splits you hear what each key leads to.
+- While you view the map, each tile is read with what the space does, how many steps ahead it is, and who stands on it.
+- **G** tells you all of this at any time, with the nearest space of each kind ahead of you and the others on the board.
+
+The keys named are the ones for the way the camera is turned now. This part is new and hasn't been tried much yet.
+
 ## The Strategy Assembly
 
 Here you propose a bill, such as better goods in the shops or stronger enemies, and a room full of senators votes on it. Every senator has an opinion. You can change it with gifts.
@@ -350,7 +375,6 @@ If the vote fails, you may be able to give up, pay, or persuade the senators by 
 - Placing objects in the Netherworld Editor isn't supported.
 - Objects in the hub that the mod doesn't recognise aren't named.
 - Movies and pictures aren't described.
-- The mod doesn't remember its settings between starts.
 
 AccessDood tells you what is on the screen. What you do with that is up to you.
 

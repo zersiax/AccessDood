@@ -1224,6 +1224,18 @@ pub(crate) fn battle_item_focus() -> &'static Mutex<Option<BattleItemFocus>> {
     BATTLE_ITEM_FOCUS.get_or_init(|| Mutex::new(None))
 }
 
+/// Ordinary battles are one kind of scene, and the Item World and other special
+/// battles have their own. The hub is 0.
+pub(crate) fn is_battle_scene(scene_kind: u8) -> bool {
+    (1..=6).contains(&scene_kind)
+}
+
+/// Whether a battle of any kind is on, the Item World's included.
+pub(crate) unsafe fn battle_is_running(base: usize) -> bool {
+    read_u8(base + GAME_SCENE_KIND_GLOBAL_OFFSET).is_some_and(is_battle_scene)
+        && active_battle_manager(base).is_some()
+}
+
 pub(crate) unsafe fn active_battle_manager(base: usize) -> Option<(usize, i32)> {
     let manager = read_usize(base.checked_add(BATTLE_ACTIVE_STATE_PTR_OFFSET)?)?;
     if manager < 0x10000 {
@@ -1697,7 +1709,14 @@ pub(crate) unsafe fn poll_menu_registry(frame: u64, suppress_speech: bool) {
             .unwrap_or_default()
     };
     let recovered_navigation = !unsampled_controls.is_empty() || !unsampled_row_groups.is_empty();
+    let game_base = module_base().ok();
+    let opened_list = game_base.and_then(|base| {
+        opened_list_candidate(base, frame, &accesses, interaction_frame, generation)
+    });
     if !interaction_recent && !recovered_navigation {
+        if let Some(candidate) = opened_list {
+            speak_menu_candidate(frame, game_base, candidate, suppress_speech);
+        }
         return;
     }
     if recovered_navigation {
@@ -1710,7 +1729,6 @@ pub(crate) unsafe fn poll_menu_registry(frame: u64, suppress_speech: bool) {
             unsampled_row_groups.len()
         ));
     }
-    let game_base = module_base().ok();
 
     let mut lines = Vec::new();
     let mut best_candidate: Option<MenuSpeechCandidate> = None;
@@ -2122,9 +2140,20 @@ pub(crate) unsafe fn poll_menu_registry(frame: u64, suppress_speech: bool) {
     for line in lines {
         log_line(&line);
     }
-    let Some(candidate) = best_candidate else {
-        return;
-    };
+    if let Some(candidate) = best_candidate.or(opened_list) {
+        speak_menu_candidate(frame, game_base, candidate, suppress_speech);
+    }
+}
+
+unsafe fn speak_menu_candidate(
+    frame: u64,
+    game_base: Option<usize>,
+    candidate: MenuSpeechCandidate,
+    suppress_speech: bool,
+) {
+    if let Ok(mut lists) = OPENED_LISTS.lock() {
+        lists.mark_read(candidate.control);
+    }
     if game_base.is_some_and(|base| battle_deploy_owns_menu_control(base, candidate.control)) {
         log_line(&format!(
             "menu_control_suppress frame={} generation={} control=0x{:X} selected={} reason=battle_deploy_owner",

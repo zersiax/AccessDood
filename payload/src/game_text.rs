@@ -109,7 +109,7 @@ pub(crate) fn game_dir() -> PathBuf {
     module_dir()
 }
 
-fn read_game_file(name: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read_game_file(name: &str) -> Result<Vec<u8>, String> {
     let mut bytes = std::fs::read(game_dir().join("Data").join(name))
         .map_err(|error| format!("{name}: {error}"))?;
     for byte in &mut bytes {

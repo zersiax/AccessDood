@@ -993,6 +993,83 @@ pub(crate) fn battle_skill_aim(reasons: u32, targets: usize, skill_id: i32) -> B
     }
 }
 
+const BATTLE_OUT_OF_RANGE_STRING_ID: u32 = 0x2E98;
+const BATTLE_SKILL_RANGE_SHAPE_OFFSET: usize = 0x9010;
+const BATTLE_SKILL_STRAIGHT_LINES: i32 = 1;
+const BATTLE_ACTIVE_ACTOR_OFFSET: usize = 0xB8;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OutOfRangeReason {
+    OwnTile,
+    Beyond(String),
+}
+
+/// Why a tile is out of range, going by how far the skill reaches and whether
+/// it only works in straight lines.
+pub(crate) fn out_of_range_reason(
+    range: i32,
+    straight_lines: bool,
+    from: (i32, i32),
+    to: (i32, i32),
+) -> Option<OutOfRangeReason> {
+    let (across, along) = ((to.0 - from.0).abs(), (to.1 - from.1).abs());
+    if across + along == 0 {
+        return Some(OutOfRangeReason::OwnTile);
+    }
+    let mut details = Vec::new();
+    match across + along - range {
+        1 => details.push("1 tile too far".to_string()),
+        excess if excess > 1 => details.push(format!("{excess} tiles too far")),
+        _ => {}
+    }
+    if straight_lines && across != 0 && along != 0 {
+        details.push("straight lines only".to_string());
+    }
+    (!details.is_empty()).then(|| OutOfRangeReason::Beyond(details.join(", ")))
+}
+
+/// How far the aimed skill reaches, and whether only in straight lines.
+unsafe fn battle_skill_reach(manager: usize) -> Option<(i32, bool)> {
+    let range = read_i32(manager.checked_add(BATTLE_SKILL_CASTING_RANGE_OFFSET)?)?;
+    let shape = read_i32(manager.checked_add(BATTLE_SKILL_RANGE_SHAPE_OFFSET)?)?;
+    (1..=BATTLE_SKILL_MAX_CASTING_RANGE)
+        .contains(&range)
+        .then_some((range, shape == BATTLE_SKILL_STRAIGHT_LINES))
+}
+
+unsafe fn battle_out_of_range_reason(base: usize, manager: usize) -> Option<OutOfRangeReason> {
+    let (range, straight_lines) = battle_skill_reach(manager)?;
+    let slot = usize::try_from(read_i32(manager.checked_add(BATTLE_ACTIVE_ACTOR_OFFSET)?)?)
+        .ok()
+        .filter(|slot| *slot < HUB_ACTOR_POOL_COUNT)?;
+    let position = base + HUB_ACTOR_POOL_OFFSET + slot * HUB_ACTOR_STRIDE + 8;
+    let caster = battle_world_tile(
+        read_f32_scalar_at(position)?,
+        read_f32_scalar_at(position + 8)?,
+    );
+    out_of_range_reason(
+        range,
+        straight_lines,
+        caster,
+        read_battle_cursor_tile(base)?,
+    )
+}
+
+/// "Range 4, straight lines only", said once when aiming starts.
+pub(crate) fn format_skill_reach(range: i32, straight_lines: bool) -> String {
+    let lines = if straight_lines {
+        ", straight lines only"
+    } else {
+        ""
+    };
+    format!("Range {range}{lines}")
+}
+
+pub(crate) unsafe fn battle_skill_reach_text(manager: usize) -> Option<String> {
+    battle_skill_reach(manager)
+        .map(|(range, straight_lines)| format_skill_reach(range, straight_lines))
+}
+
 /// The current status of the aimed tile, or `None` if only the text on screen
 /// can tell.
 pub(crate) unsafe fn battle_skill_target_status(base: usize, manager: usize) -> Option<String> {
@@ -1003,7 +1080,17 @@ pub(crate) unsafe fn battle_skill_target_status(base: usize, manager: usize) -> 
     let skill_id = read_i32(skill)?;
     match battle_skill_aim(reasons, targets, skill_id) {
         BattleSkillAim::Message(id) => {
-            localized_ui_string_by_id(base, id).map(|text| normalize_dialogue_message(&text))
+            let text = normalize_dialogue_message(&localized_ui_string_by_id(base, id)?);
+            let reason = (id == BATTLE_OUT_OF_RANGE_STRING_ID)
+                .then(|| battle_out_of_range_reason(base, manager))
+                .flatten();
+            Some(match reason {
+                Some(OutOfRangeReason::OwnTile) => "Can't be used on your own tile.".to_string(),
+                Some(OutOfRangeReason::Beyond(detail)) => {
+                    format!("{}, {detail}.", text.trim_end_matches('.'))
+                }
+                None => text,
+            })
         }
         BattleSkillAim::Accepted => Some("In range.".to_string()),
         BattleSkillAim::Quiet => Some(String::new()),

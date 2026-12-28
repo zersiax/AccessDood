@@ -259,7 +259,7 @@ pub(crate) fn battle_footprint_explorer_state_matches_runtime(
     orientation: Option<u8>,
     target_controller_valid: bool,
 ) -> bool {
-    scene_kind == 1
+    is_battle_scene(scene_kind)
         && manager == state.manager
         && manager_kind == BATTLE_SKILL_TARGET_MANAGER_KIND
         && cursor == Some((state.grid.anchor_x, state.grid.anchor_y))
@@ -369,7 +369,7 @@ pub(crate) unsafe fn open_battle_footprint_explorer(
     let Ok(base) = module_base() else {
         return BattleFootprintExplorerOpenOutcome::NotApplicable;
     };
-    if read_u8(base.saturating_add(GAME_SCENE_KIND_GLOBAL_OFFSET)) != Some(1) {
+    if !battle_is_running(base) {
         return BattleFootprintExplorerOpenOutcome::NotApplicable;
     }
     let manager = read_usize(base.saturating_add(BATTLE_ACTIVE_STATE_PTR_OFFSET)).unwrap_or(0);

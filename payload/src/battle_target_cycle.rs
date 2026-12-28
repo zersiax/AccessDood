@@ -37,20 +37,6 @@ const ATTACK_TARGET_COUNT_OFFSET: usize = 0x94C;
 const ATTACK_TARGET_CAPACITY: i32 = 256;
 const ATTACK_VISIBLE_ROWS: i32 = 7;
 const SKILL_CASTING_RANGE_OFFSET: usize = 0x9018;
-const TILE_WORLD_SIZE: f32 = 12.0;
-
-/// Base Panels: whether there is one, then its position. Z also stops at the
-/// player's, X at the enemy's.
-const ALLY_PANELS: [(usize, usize, usize); 2] = [
-    (0x4FA_C6C0, 0x4FA_C6D4, 0x4FA_C6D8),
-    (0x4FA_C6C1, 0x4FA_C6DC, 0x4FA_C6E0),
-];
-const ENEMY_PANELS: [(usize, usize, usize); 4] = [
-    (0x4FA_C6C2, 0x4FA_C6E4, 0x4FA_C6F4),
-    (0x4FA_C6C3, 0x4FA_C6E8, 0x4FA_C6F8),
-    (0x4FA_C6C4, 0x4FA_C6EC, 0x4FA_C6FC),
-    (0x4FA_C6C5, 0x4FA_C6F0, 0x4FA_C700),
-];
 
 /// One frame, so that no tile in between is read out.
 const CURSOR_MOVE_FRAMES: f32 = 1.0;
@@ -188,10 +174,7 @@ pub(crate) fn target_cycle_stops(
         .collect::<Vec<_>>();
     if mode.moves_cursor() {
         stops.extend(panels.iter().map(|&(x, y)| {
-            let tile = (
-                (x / TILE_WORLD_SIZE).floor() as i32,
-                (y / TILE_WORLD_SIZE).floor() as i32,
-            );
+            let tile = battle_world_tile(x, y);
             CycleStop {
                 id: CycleStopId::Panel(tile.0, tile.1),
                 tile,
@@ -266,19 +249,12 @@ unsafe fn base_panels(
     ) {
         return Vec::new();
     }
-    let panels: &[_] = match cycle {
-        BattleUnitCycleKind::Ally => &ALLY_PANELS,
-        BattleUnitCycleKind::Enemy => &ENEMY_PANELS,
-    };
-    let coordinate = |offset: usize| {
-        read_i32(base + offset)
-            .map(|bits| f32::from_bits(bits as u32))
-            .filter(|value| value.is_finite() && *value >= 0.0)
-    };
-    panels
-        .iter()
-        .filter(|(present, _, _)| read_u8(base + present) == Some(1))
-        .filter_map(|(_, x, y)| Some((coordinate(*x)?, coordinate(*y)?)))
+    battle_panels(base)
+        .into_iter()
+        .filter(|(panel, _)| {
+            (*panel == BattlePanel::EnemyBase) == (cycle == BattleUnitCycleKind::Enemy)
+        })
+        .map(|(_, position)| position)
         .collect()
 }
 
@@ -326,6 +302,7 @@ unsafe fn speak_target_cycle_stop(
     };
     let message = if let Some(unit) = unit {
         BATTLE_QUERY_SELECTED_SLOT.store(unit.slot, Ordering::SeqCst);
+        CURSOR_IS_ON_EMPTY_TILE.store(false, Ordering::SeqCst);
         let (name, class_name) = battle_unit_identity(manager, unit);
         let geo_effect_name = current_battle_geo_symbol_effect_name(unit);
         let active_unit =
@@ -342,9 +319,17 @@ unsafe fn speak_target_cycle_stop(
         append_battle_unit_surroundings(&mut message, unit, units, ordinal);
         message
     } else {
+        let panel = module_base()
+            .ok()
+            .and_then(|base| battle_panel_at(base, stop.tile))
+            .unwrap_or(BattlePanel::Base);
         format!(
-            "Base Panel. Tile {}, {}.{note} {} of {}.",
-            stop.tile.0, stop.tile.1, ordinal.0, ordinal.1
+            "{}. Tile {}, {}.{note} {} of {}.",
+            panel.label(),
+            stop.tile.0,
+            stop.tile.1,
+            ordinal.0,
+            ordinal.1
         )
     };
     speak(&message, true);
@@ -353,7 +338,7 @@ unsafe fn speak_target_cycle_stop(
 
 /// The battle manager, its mode, and what Z and X do in it.
 unsafe fn current_target_cycle(base: usize) -> Option<(usize, i32, TargetCycleMode)> {
-    if read_u8(base.saturating_add(GAME_SCENE_KIND_GLOBAL_OFFSET)) != Some(1) {
+    if !battle_is_running(base) {
         return None;
     }
     let manager = read_usize(base.saturating_add(BATTLE_ACTIVE_STATE_PTR_OFFSET))

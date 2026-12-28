@@ -536,15 +536,16 @@ pub(crate) unsafe fn skill_shop_enhancement_detail(
             area_level,
         ),
         current_mana: read_character_mana(character)?,
-        power: [
-            skill_shop_power(base, master, source, power_level),
+        sp_cost: [
+            skill_shop_sp_cost(base, master, source, power_level),
             (power_level < SKILL_SHOP_MAX_POWER_LEVEL)
-                .then(|| skill_shop_power(base, master, source, power_level + 1))
+                .then(|| skill_shop_sp_cost(base, master, source, power_level + 1))
                 .flatten(),
             power_level
                 .checked_sub(1)
-                .and_then(|level| skill_shop_power(base, master, source, level)),
+                .and_then(|level| skill_shop_sp_cost(base, master, source, level)),
         ],
+        shape: skill_shop_shape(base, master),
         menu: skill_shop_enhancement_menu_snapshot(base, root),
     })
 }
@@ -559,9 +560,9 @@ pub(crate) fn append_skill_shop_cost(message: &mut String, cost: u32, available_
     }
 }
 
-fn append_power_change(message: &mut String, now: Option<i64>, then: Option<i64>) {
+fn append_sp_cost_change(message: &mut String, now: Option<i64>, then: Option<i64>) {
     if let (Some(now), Some(then)) = (now, then) {
-        message.push_str(&format!(" Power {} to {}.", now, then));
+        message.push_str(&format!(" SP cost {} to {}.", now, then));
     }
 }
 
@@ -601,8 +602,8 @@ pub(crate) fn format_skill_shop_evility(
 }
 
 pub(crate) fn skill_shop_enhancement_status(detail: &SkillShopEnhancementDetail) -> String {
-    let mut status = detail.power[0]
-        .map(|power| format!("Power {}. ", power))
+    let mut status = detail.sp_cost[0]
+        .map(|cost| format!("Costs {} SP. ", cost))
         .unwrap_or_default();
     status.push_str(&format!("Power enhancement +{}.", detail.power_level));
     if let Some(cost) = detail.next_power_cost {
@@ -612,6 +613,9 @@ pub(crate) fn skill_shop_enhancement_status(detail: &SkillShopEnhancementDetail)
     }
     if detail.area_level > 0 {
         status.push_str(&format!(" Area enhancement +{}.", detail.area_level));
+    }
+    if let Some(shape) = &detail.shape {
+        status.push_str(&format!(" {shape}."));
     }
     status
 }
@@ -643,7 +647,7 @@ pub(crate) fn format_skill_shop_enhancement_menu(
                     detail.power_level,
                     detail.power_level + 1
                 ));
-                append_power_change(&mut message, detail.power[0], detail.power[1]);
+                append_sp_cost_change(&mut message, detail.sp_cost[0], detail.sp_cost[1]);
                 append_skill_shop_cost(&mut message, cost, detail.current_mana);
             } else {
                 message.push_str(&format!(
@@ -659,7 +663,7 @@ pub(crate) fn format_skill_shop_enhancement_menu(
                     detail.power_level,
                     detail.power_level - 1
                 ));
-                append_power_change(&mut message, detail.power[0], detail.power[2]);
+                append_sp_cost_change(&mut message, detail.sp_cost[0], detail.sp_cost[2]);
                 message.push_str(" No Mana cost.");
             } else {
                 message.push_str(" Power enhancement +0. Minimum level; cannot weaken.");

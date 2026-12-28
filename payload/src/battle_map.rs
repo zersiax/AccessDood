@@ -22,6 +22,14 @@ pub(crate) const BATTLE_GEO_EFFECT_ENGLISH_NAME_OFFSET: usize = 0x30;
 
 pub(crate) const BATTLE_GEO_EFFECT_NAME_SIZE: usize = 0x2C;
 
+const GEO_ENTRY_ALLOWED_FUNCTION_OFFSET: usize = 0x1D_10F0;
+const FIRST_GEO_ENTRY_REFUSAL_TEXT_ID: u32 = 0x2F1C;
+
+const BATTLE_GEO_EFFECT_HELP_BASE_OFFSET: usize = 0xE0;
+const BATTLE_GEO_EFFECT_HELP_STRIDE: usize = 0x74;
+/// The game completes its English explanations with the word "Panel".
+const PANEL_STRING_ID: u32 = 0x2780;
+
 pub(crate) const BATTLE_GEO_EFFECT_MAX_ID: i16 = 61;
 
 pub(crate) const BATTLE_MOVEMENT_RANGE_FUNCTION_OFFSET: usize = 0x15_7D90;
@@ -186,7 +194,7 @@ pub(crate) fn battle_geo_panel_effect_ids(
     effect_ids
 }
 
-pub(crate) unsafe fn battle_geo_effect_name(base: usize, effect_id: i16) -> Option<String> {
+unsafe fn battle_geo_effect_record(base: usize, effect_id: i16) -> Option<usize> {
     if !(1..=BATTLE_GEO_EFFECT_MAX_ID).contains(&effect_id) {
         return None;
     }
@@ -205,19 +213,55 @@ pub(crate) unsafe fn battle_geo_effect_name(base: usize, effect_id: i16) -> Opti
     {
         return None;
     }
-    let name = read_c_string(
+    Some(record)
+}
+
+pub(crate) unsafe fn battle_geo_effect_name(base: usize, effect_id: i16) -> Option<String> {
+    let record = battle_geo_effect_record(base, effect_id)?;
+    let mut name = read_c_string(
         record.checked_add(BATTLE_GEO_EFFECT_ENGLISH_NAME_OFFSET)?,
         BATTLE_GEO_EFFECT_NAME_SIZE,
     )
     .map(|name| normalize_dialogue_message(&name))?;
-    (!name.is_empty()).then_some(name)
+    if name.is_empty() {
+        return None;
+    }
+    if let Some(direction) = geo_effect_direction(effect_id) {
+        name.push(' ');
+        name.push_str(direction);
+    }
+    Some(name)
 }
 
-pub(crate) unsafe fn battle_geo_panel_effect_names(
+/// The game's explanation of a Geo effect.
+pub(crate) unsafe fn battle_geo_effect_help(base: usize, effect_id: i16) -> Option<String> {
+    let record = battle_geo_effect_record(base, effect_id)?;
+    let language = battle_selected_language(base);
+    let help = read_utf8_c_string(
+        record + BATTLE_GEO_EFFECT_HELP_BASE_OFFSET + language * BATTLE_GEO_EFFECT_HELP_STRIDE,
+        BATTLE_GEO_EFFECT_HELP_STRIDE,
+    )
+    .map(|help| normalize_dialogue_message(&help))
+    .filter(|help| !help.is_empty())?;
+    let panel = (language == 1)
+        .then(|| localized_ui_string_by_id(base, PANEL_STRING_ID))
+        .flatten();
+    Some(complete_geo_effect_help(&help, panel.as_deref()))
+}
+
+pub(crate) fn complete_geo_effect_help(help: &str, panel: Option<&str>) -> String {
+    match panel {
+        Some(panel) if !help.ends_with('.') => format!("{help} {}.", panel.trim()),
+        _ => help.to_string(),
+    }
+}
+
+/// The effects that work on every panel of a colour.
+pub(crate) unsafe fn battle_geo_panel_effects(
     base: usize,
     units: &[BattleUnitProbe],
     color: BattleGeoColor,
-) -> Vec<String> {
+) -> Vec<i16> {
     let symbol_panel_colors = units
         .iter()
         .filter(|unit| {
@@ -230,13 +274,49 @@ pub(crate) unsafe fn battle_geo_panel_effect_names(
                 .map(|panel_color| (unit.slot, panel_color))
         })
         .collect::<Vec<_>>();
-    let mut names = battle_geo_panel_effect_ids(units, color, &symbol_panel_colors)
+    battle_geo_panel_effect_ids(units, color, &symbol_panel_colors)
+        .into_iter()
+        .collect()
+}
+
+pub(crate) unsafe fn battle_geo_panel_effect_names(
+    base: usize,
+    units: &[BattleUnitProbe],
+    color: BattleGeoColor,
+) -> Vec<String> {
+    let mut names = battle_geo_panel_effects(base, units, color)
         .into_iter()
         .filter_map(|effect_id| battle_geo_effect_name(base, effect_id))
         .collect::<Vec<_>>();
     names.sort();
     names.dedup();
     names
+}
+
+/// The game's own reason why a Geo effect keeps a unit off a tile. The game
+/// shows it while a unit chooses where to move.
+pub(crate) unsafe fn geo_entry_refusal(
+    base: usize,
+    unit: &BattleUnitProbe,
+    (x, y): (i32, i32),
+) -> Option<String> {
+    // Without a panel there is nothing to ask.
+    read_battle_geo_panel_color(base, x, y)?;
+    type EntryAllowedFn = unsafe extern "system" fn(usize, i32, i32, *mut i32) -> i32;
+    let allowed: EntryAllowedFn =
+        std::mem::transmute(base.checked_add(GEO_ENTRY_ALLOWED_FUNCTION_OFFSET)?);
+    let mut reason = 0i32;
+    if allowed(unit.actor, x, y, &mut reason) != 0 {
+        return None;
+    }
+    let id = geo_entry_refusal_text_id(reason)?;
+    localized_ui_string_by_id(base, id).map(|text| normalize_dialogue_message(&text))
+}
+
+pub(crate) fn geo_entry_refusal_text_id(reason: i32) -> Option<u32> {
+    (1..=6)
+        .contains(&reason)
+        .then(|| FIRST_GEO_ENTRY_REFUSAL_TEXT_ID + reason as u32 - 1)
 }
 
 pub(crate) fn format_battle_geo_panel_description(
@@ -832,7 +912,7 @@ pub(crate) unsafe fn toggle_battle_exploration_mode(frame: u64) -> bool {
     let Ok(base) = module_base() else {
         return false;
     };
-    if read_u8(base.saturating_add(GAME_SCENE_KIND_GLOBAL_OFFSET)) != Some(1) {
+    if !battle_is_running(base) {
         return false;
     }
     let manager = read_usize(base.saturating_add(BATTLE_ACTIVE_STATE_PTR_OFFSET)).unwrap_or(0);

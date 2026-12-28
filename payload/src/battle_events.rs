@@ -24,7 +24,7 @@ const MAP_EFFECT_RECORD_PTR_OFFSET: usize = 0x38;
 const MAP_EFFECT_RECORD_VALUE_OFFSET: usize = 0x40;
 const POISON_SEA_EFFECT_ID: i32 = 2000;
 
-const BATTLE_EXECUTE_MANAGER_KIND: i32 = 40;
+pub(crate) const BATTLE_EXECUTE_MANAGER_KIND: i32 = 40;
 const BATTLE_ENEMY_TURN_MANAGER_KIND: i32 = 200;
 
 const MAX_WAITING_HITS: usize = 256;
@@ -71,13 +71,24 @@ pub(crate) unsafe fn read_battle_conditions(base: usize, character: usize) -> u8
         .fold(0, |conditions, (bit, _)| conditions | (1 << bit))
 }
 
+unsafe fn active_map_effect(base: usize) -> Option<usize> {
+    let effect = read_usize(base.checked_add(MAP_EFFECT_PTR_OFFSET)?)?;
+    (effect >= 0x10000 && read_u8(effect.checked_add(MAP_EFFECT_ACTIVE_OFFSET)?)? != 0)
+        .then_some(effect)
+}
+
+/// The game's record of the active Netherworld effect.
+pub(crate) unsafe fn active_map_effect_record(base: usize) -> Option<usize> {
+    let effect = active_map_effect(base)?;
+    let record = read_usize(effect.checked_add(MAP_EFFECT_RECORD_PTR_OFFSET)?)?;
+    (record >= 0x10000 && read_i32(record) == read_i32(effect + MAP_EFFECT_ID_OFFSET))
+        .then_some(record)
+}
+
 /// Highest elevation that is under the poison sea, while there is one.
 unsafe fn poison_sea_level(base: usize) -> Option<i32> {
-    let effect = read_usize(base.checked_add(MAP_EFFECT_PTR_OFFSET)?)?;
-    if effect < 0x10000
-        || read_u8(effect.checked_add(MAP_EFFECT_ACTIVE_OFFSET)?)? == 0
-        || read_i32(effect.checked_add(MAP_EFFECT_ID_OFFSET)?)? != POISON_SEA_EFFECT_ID
-    {
+    let effect = active_map_effect(base)?;
+    if read_i32(effect.checked_add(MAP_EFFECT_ID_OFFSET)?)? != POISON_SEA_EFFECT_ID {
         return None;
     }
     let record = read_usize(effect.checked_add(MAP_EFFECT_RECORD_PTR_OFFSET)?)?;
@@ -94,10 +105,16 @@ pub(crate) fn battle_tile_is_under(level: Option<i32>, tile_height: Option<i16>)
         .is_some_and(|(level, elevation)| elevation <= level)
 }
 
-pub(crate) unsafe fn battle_tile_hazard(base: usize, x: i32, y: i32) -> Option<&'static str> {
+pub(crate) unsafe fn battle_tile_hazard(base: usize, x: i32, y: i32) -> Option<String> {
     let level = poison_sea_level(base);
-    (level.is_some() && battle_tile_is_under(level, read_battle_tile_height(base, x, y)))
-        .then_some("Poison sea.")
+    let mut hazards = Vec::new();
+    if level.is_some() && battle_tile_is_under(level, read_battle_tile_height(base, x, y)) {
+        hazards.push("Poison sea.".to_string());
+    }
+    if let Some(text) = marked_tile_text(base, (x, y)) {
+        hazards.push(format!("{}.", text.trim_end_matches('.')));
+    }
+    (!hazards.is_empty()).then(|| hazards.join(" "))
 }
 
 /// One target of one action, noted as the game applies it.
@@ -573,8 +590,7 @@ pub(crate) unsafe fn poll_battle_result_hotkey(frame: u64) {
     let Ok(base) = module_base() else {
         return;
     };
-    if read_u8(base.saturating_add(GAME_SCENE_KIND_GLOBAL_OFFSET)) != Some(1)
-        || read_usize(base.saturating_add(BATTLE_ACTIVE_STATE_PTR_OFFSET)).unwrap_or(0) < 0x10000
+    if !battle_is_running(base)
         || active_status_page_root(frame).is_some()
         || !function_key_pressed(VK_F1)
     {

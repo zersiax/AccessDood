@@ -596,7 +596,7 @@ pub(crate) unsafe fn current_battle_geo_symbol_effect_name(
         return None;
     }
     let base = module_base().ok()?;
-    battle_geo_effect_name(base, unit.geo_effect_id)
+    battle_geo_symbol_effect(base, unit.geo_effect_id)
 }
 
 pub(crate) fn reset_battle_result_speech() {
@@ -678,6 +678,9 @@ pub(crate) unsafe fn poll_battle_result_speech(
     let mut messages = hp_events
         .iter()
         .filter_map(|event| {
+            if event.level > event.start_level {
+                note_spoken_level(&event.name, event.level);
+            }
             let source = take_battle_hit_source(base, event.slot, &samples);
             format_battle_result(event, &source)
         })
@@ -719,7 +722,7 @@ pub(crate) unsafe fn poll_battle_result_speech_runtime(frame: u64) {
         reset_battle_result_speech();
         return;
     };
-    if read_u8(base.saturating_add(GAME_SCENE_KIND_GLOBAL_OFFSET)) != Some(1) {
+    if !battle_is_running(base) {
         reset_battle_result_speech();
         return;
     }
@@ -780,7 +783,7 @@ pub(crate) unsafe fn format_battle_skill_anchor_announcement(
     cursor_y: i32,
     hovered_slots: &[usize],
     units: &[BattleUnitProbe],
-    base_panel: bool,
+    panel: Option<BattlePanel>,
     geo_panel: Option<BattleGeoColor>,
     tile_height: Option<i16>,
     origin_height: Option<i16>,
@@ -808,7 +811,7 @@ pub(crate) unsafe fn format_battle_skill_anchor_announcement(
         manager,
         hovered_slots,
         units,
-        base_panel,
+        panel,
         geo_panel,
         battle_unit_narration_detail(narration),
         true,
@@ -865,6 +868,10 @@ pub(crate) fn format_battle_unit_description(
         if let Some(health) = format_battle_unit_health(unit) {
             message.push_str(&format!(" {health}."));
         }
+    }
+    if let Some(effect) = item_symbol_effect(unit.character_id) {
+        message.push(' ');
+        message.push_str(effect);
     }
     if is_active {
         message.push_str(" Active unit.");
@@ -963,6 +970,7 @@ pub(crate) unsafe fn cycle_battle_query_unit(frame: u64, snapshot: &BattleProbeS
     };
     let unit = &snapshot.units[index];
     BATTLE_QUERY_SELECTED_SLOT.store(unit.slot, Ordering::SeqCst);
+    CURSOR_IS_ON_EMPTY_TILE.store(false, Ordering::SeqCst);
     let (name, class_name) = battle_unit_identity(snapshot.root, unit);
     let geo_effect_name = current_battle_geo_symbol_effect_name(unit);
     let mut message = format_battle_unit_description(
@@ -1010,7 +1018,7 @@ pub(crate) unsafe fn append_battle_unit_surroundings(
         .and_then(|base| battle_tile_hazard(base, unit.tile_x, unit.tile_y))
     {
         message.push(' ');
-        message.push_str(hazard);
+        message.push_str(&hazard);
     }
     message.push_str(&format!(" {ordinal} of {total}."));
 }
@@ -1036,6 +1044,14 @@ pub(crate) unsafe fn announce_selected_battle_unit(frame: u64, snapshot: &Battle
         snapshot.active_unit >= 0 && snapshot.active_unit as usize == unit.slot,
         true,
     );
+    if let Some(help) = module_base()
+        .ok()
+        .filter(|_| unit.geo_symbol)
+        .and_then(|base| battle_geo_effect_help(base, unit.geo_effect_id))
+    {
+        message.push(' ');
+        message.push_str(&help);
+    }
     append_battle_unit_surroundings(
         &mut message,
         unit,

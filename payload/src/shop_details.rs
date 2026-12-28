@@ -1,6 +1,6 @@
 //! What the Skill Shop and Innocent Shop show beside their selected row:
 //! list category and order, a character's Evilities and details pages, skill
-//! power, and the Innocent Warehouse.
+//! costs and shapes, and the Innocent Warehouse.
 
 use super::*;
 
@@ -25,7 +25,7 @@ const CHARACTER_UNIQUE_EVILITIES: (usize, usize, usize) = (0x2EEE, 0x2EFA, 5);
 const CHARACTER_COMMON_EVILITIES: [(usize, usize, usize); 2] =
     [(0x2EFC, 0x2F2C, 10), (0x2F10, 0x2F2E, 10)];
 
-const SKILL_POWER_FUNCTION_OFFSET: usize = 0x1D_7600;
+const SKILL_SP_COST_FUNCTION_OFFSET: usize = 0x1D_7600;
 const SKILL_LEVEL_OFFSET: usize = 0x09;
 
 const INNOCENT_LIST_ITEMS: i32 = 0;
@@ -37,7 +37,7 @@ const WAREHOUSE_SLOT_COUNT: usize = 256;
 const WAREHOUSE_ROW_STRIDE: usize = 0x10;
 const MOVE_SOURCE_OFFSET: usize = 0x2_A278;
 
-type SkillPowerFn = unsafe extern "system" fn(usize, i32, i32, i32, usize, usize) -> i64;
+type SkillSpCostFn = unsafe extern "system" fn(usize, i32, i32, i32, usize, usize) -> i64;
 
 static SKILL_SHOP_VIEW: Mutex<Option<SkillShopView>> = Mutex::new(None);
 static INNOCENT_WAREHOUSE_LAST: Mutex<Option<InnocentWarehouseRow>> = Mutex::new(None);
@@ -426,9 +426,37 @@ pub(crate) unsafe fn skill_shop_evility_detail(
     })
 }
 
-/// The skill's power as the shop shows it, for a given enhancement level.
-/// Skills that do no damage have none.
-pub(crate) unsafe fn skill_shop_power(
+const SKILL_RANGE_OFFSET: usize = 0x435;
+const SKILL_RANGE_SHAPE_OFFSET: usize = 0x436;
+const SKILL_ATTACK_MAP_OFFSET: usize = 0x438;
+const SKILL_RANGE_FROM_CHARACTER_OFFSET: usize = 0x441;
+
+/// Which tiles a skill hits and how far away it can be aimed. Magic has no
+/// shape of its own: the player picks one of several when using it.
+pub(crate) unsafe fn skill_shop_shape(base: usize, master: usize) -> Option<String> {
+    if !is_readable_range(master, 0x474) {
+        return None;
+    }
+    let map = read_i16(master + SKILL_ATTACK_MAP_OFFSET)? as u16;
+    if map == 0 {
+        return Some("You choose the area when you use it".to_string());
+    }
+    let mut parts = Vec::new();
+    parts.extend(
+        battle_attack_map_pattern(base, u32::from(map))
+            .as_ref()
+            .and_then(format_battle_attack_map_shape),
+    );
+    let range = read_u8(master + SKILL_RANGE_OFFSET)?;
+    if range > 0 && read_u8(master + SKILL_RANGE_FROM_CHARACTER_OFFSET)? == 0 {
+        let straight_lines = read_u8(master + SKILL_RANGE_SHAPE_OFFSET)? == 1;
+        parts.push(format_skill_reach(i32::from(range), straight_lines));
+    }
+    (!parts.is_empty()).then(|| parts.join(". "))
+}
+
+/// The SP a skill costs as the shop shows it, for a given enhancement level.
+pub(crate) unsafe fn skill_shop_sp_cost(
     base: usize,
     master: usize,
     source: usize,
@@ -438,13 +466,13 @@ pub(crate) unsafe fn skill_shop_power(
         return None;
     }
     let level = read_u8(source.checked_add(SKILL_LEVEL_OFFSET)?)? as i8;
-    let address = base.checked_add(SKILL_POWER_FUNCTION_OFFSET)?;
+    let address = base.checked_add(SKILL_SP_COST_FUNCTION_OFFSET)?;
     if !is_readable_range(address, 1) {
         return None;
     }
-    let function: SkillPowerFn = std::mem::transmute(address);
-    let power = function(master, i32::from(level), i32::from(enhancement), 1, 0, 0);
-    (1..=9_999_999_999).contains(&power).then_some(power)
+    let function: SkillSpCostFn = std::mem::transmute(address);
+    let cost = function(master, i32::from(level), i32::from(enhancement), 1, 0, 0);
+    (1..=9_999_999_999).contains(&cost).then_some(cost)
 }
 
 pub(crate) fn format_item_innocents(

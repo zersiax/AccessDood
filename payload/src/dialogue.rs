@@ -81,6 +81,14 @@ pub(crate) fn subtitle_speech_state() -> &'static Mutex<SubtitleSpeechState> {
 }
 
 static DIALOGUE_SPEAKER: Mutex<Option<String>> = Mutex::new(None);
+/// The queued line is the rest of a text box whose start may still be spoken.
+static DIALOGUE_CONTINUES: AtomicBool = AtomicBool::new(false);
+
+/// Queues what was added to a text box after its start was read.
+pub(crate) fn queue_continued_line(message: String, voiced: bool) {
+    queue_dialogue_speech(message, voiced);
+    DIALOGUE_CONTINUES.store(true, Ordering::SeqCst);
+}
 
 /// Queues a line together with the name of the character who says it.
 pub(crate) fn queue_speaker_line(speaker: Option<String>, message: String, voiced: bool) {
@@ -94,6 +102,7 @@ pub(crate) fn queue_dialogue_speech(message: String, voiced: bool) {
     if let Ok(mut speaker) = DIALOGUE_SPEAKER.lock() {
         *speaker = None;
     }
+    DIALOGUE_CONTINUES.store(false, Ordering::SeqCst);
     if let Ok(mut state) = subtitle_speech_state().lock() {
         state.pending = Some((message, voiced));
     }
@@ -118,26 +127,33 @@ pub(crate) unsafe fn dialogue_has_matching_voice(message: &str) -> bool {
     else {
         return false;
     };
-    let voiced = dialogue_voice_matches_controller(controller, ids);
-    if !voiced {
-        // The line has a clip in the game's files that isn't playing now.
-        let channels = [0, 1].map(|channel| {
-            (
-                read_i32(controller.saturating_add(0x28 + channel * 4)),
-                read_usize(controller.saturating_add(8 + channel * 16))
-                    .filter(|entry| *entry >= 0x10000)
-                    .and_then(|entry| read_u32(entry.saturating_add(0x10))),
-            )
-        });
-        log_line(&format!(
-            "dialogue_voice_unconfirmed frame={} clips={:?} volume={:?} channels={:?}",
-            PRESENT_FRAMES.load(Ordering::SeqCst),
-            ids,
-            read_f32_scalar_at(controller),
-            channels
-        ));
-    }
-    voiced
+    dialogue_voice_matches_controller(controller, ids)
+}
+
+/// Logs a line that has a clip in the game's files which isn't playing now.
+pub(crate) unsafe fn log_unconfirmed_voice(message: &str) {
+    let Some(controller) = module_base()
+        .ok()
+        .and_then(|base| read_usize(base.saturating_add(DIALOGUE_VOICE_CONTROLLER_PTR_OFFSET)))
+        .filter(|controller| *controller >= 0x10000)
+    else {
+        return;
+    };
+    let channels = [0, 1].map(|channel| {
+        (
+            read_i32(controller.saturating_add(0x28 + channel * 4)),
+            read_usize(controller.saturating_add(8 + channel * 16))
+                .filter(|entry| *entry >= 0x10000)
+                .and_then(|entry| read_u32(entry.saturating_add(0x10))),
+        )
+    });
+    log_line(&format!(
+        "dialogue_voice_unconfirmed frame={} clips={:?} volume={:?} channels={:?}",
+        PRESENT_FRAMES.load(Ordering::SeqCst),
+        dialogue_voice_ids(message),
+        read_f32_scalar_at(controller),
+        channels
+    ));
 }
 
 pub(crate) unsafe fn dialogue_voice_matches_controller(controller: usize, ids: &[u32]) -> bool {
@@ -189,7 +205,9 @@ pub(crate) fn drain_dialogue_speech() {
         .ok()
         .and_then(|mut speaker| speaker.take());
     let message = format_spoken_line(speaker.as_deref(), &message);
-    let spoken = speak(&message, true);
+    let after_page = take_page_being_read(PRESENT_FRAMES.load(Ordering::SeqCst));
+    let continues = DIALOGUE_CONTINUES.swap(false, Ordering::SeqCst);
+    let spoken = speak(&message, !after_page && !continues);
     if spoken {
         LAST_SPEECH_WAS_VOICED_DIALOGUE.store(voiced, Ordering::SeqCst);
     }
@@ -373,6 +391,7 @@ unsafe fn follow_event_dialogue(frame: u64) {
     };
     if !EVENT_DIALOGUE_ACTIVE.swap(true, Ordering::SeqCst) {
         note_dialogue_event_start(frame);
+        forget_line_ahead();
         // A new event may open with the line that was spoken last.
         if let Ok(mut state) = active_dialogue_state().lock() {
             *state = ActiveDialogueState::empty();
@@ -391,6 +410,9 @@ pub(crate) unsafe fn poll_active_dialogue_state(frame: u64) {
         return;
     }
     follow_event_dialogue(frame);
+    if poll_line_ahead(frame) {
+        return;
+    }
     let address = DIALOGUE_ACTIVE_SLOT_ADDRESS.load(Ordering::SeqCst);
     if address < 0x10000 {
         return;
@@ -447,6 +469,9 @@ pub(crate) unsafe fn poll_active_dialogue_state(frame: u64) {
     drop(state);
     if let Some(message) = announcement {
         let voiced = dialogue_has_matching_voice(&message);
+        if !voiced && !dialogue_voice_ids(&message).is_empty() {
+            log_unconfirmed_voice(&message);
+        }
         let speaker = module_base()
             .ok()
             .filter(|_| EVENT_DIALOGUE_ACTIVE.load(Ordering::SeqCst))
@@ -673,13 +698,23 @@ pub(crate) fn script_dialogue_message_from_rows(rows: &[String; 3]) -> Option<St
         return Some(message.to_string());
     }
 
-    let mut resolved = None;
-    for row in rows.iter().filter(|row| !row.is_empty()) {
-        let Some(message) = expand_script_dialogue_fragment(row) else {
+    let mut resolved: Option<&'static str> = None;
+    for (index, row) in rows.iter().enumerate() {
+        let Some(message) = (!row.is_empty())
+            .then(|| expand_script_dialogue_fragment(row))
+            .flatten()
+        else {
             continue;
         };
         match resolved {
-            None => resolved = Some(message),
+            None => {
+                // A short row can also end some other line, so the rows above
+                // have to belong to the line too.
+                if !rows[..index].iter().all(|row| message.contains(row.trim())) {
+                    return None;
+                }
+                resolved = Some(message);
+            }
             Some(previous) if previous == message => {}
             Some(_) => return None,
         }
@@ -881,7 +916,8 @@ pub(crate) fn is_new_dialogue_first_row(state: &ActiveDialogueState, first: &str
     {
         return false;
     }
-    starts_like_displayed_dialogue(first)
+    // Tutorials number their pages.
+    starts_like_displayed_dialogue(first) || first.starts_with(|c: char| c.is_ascii_digit())
 }
 
 pub(crate) fn is_new_dialogue_later_row(
@@ -2101,7 +2137,15 @@ pub(crate) fn strip_dialogue_color_tags(message: &str) -> String {
         let open = cursor + relative_open;
         output.push_str(&message[cursor..open]);
         let tag = &message[open..];
-        if tag.starts_with("</c>") {
+        if ["</c>", "</a>", "</s>"]
+            .iter()
+            .any(|end| tag.starts_with(end))
+        {
+            cursor = open + 4;
+            continue;
+        }
+        // Text size and shaking.
+        if matches!(tag.as_bytes(), [b'<', b'a' | b's', b'0'..=b'3', b'>', ..]) {
             cursor = open + 4;
             continue;
         }

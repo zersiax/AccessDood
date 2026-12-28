@@ -105,6 +105,9 @@ pub(crate) unsafe fn poll_confirm_prompt(frame: u64) {
         .as_ref()
         .and_then(|current| prompt_message(last.as_ref(), current))
     {
+        if let (Ok(base), Some(prompt)) = (module_base(), current.as_ref()) {
+            note_growth_prompt(frame, base, &prompt.question);
+        }
         let spoken = speak(&message, true);
         log_line(&format!(
             "confirm_prompt frame={frame} speech={spoken} message={message:?}"

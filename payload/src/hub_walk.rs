@@ -12,9 +12,12 @@ const TOUCH_REACH: f32 = 5.0;
 const TOUCH_HEIGHT: f32 = 15.0;
 const CONTROLLER_PLAYER_OFFSET: usize = 0xA0;
 const CONTROLLER_TOUCHED_SLOT_OFFSET: usize = 0xB0;
+const ACTOR_HEIGHT_OFFSET: usize = 0x70;
 const ACTOR_RADIUS_OFFSET: usize = 0x74;
+/// Objects, without the treasure chests before them.
+const SCENERY_CHARACTER_IDS: std::ops::Range<i32> = 5010..6000;
 const MAP_CORNER_HEIGHTS_OFFSET: usize = 0x04BE_1790;
-const CAMERA_TURN_OFFSET: usize = 0x06A0_CF6C;
+pub(crate) const CAMERA_TURN_OFFSET: usize = 0x06A0_CF6C;
 
 const VK_G: i32 = 0x47;
 const VK_H: i32 = 0x48;
@@ -55,7 +58,7 @@ const NEARBY_COUNT: usize = 5;
 const JUMP_REPEAT_FRAMES: u64 = 90;
 const JUMP_ATTEMPTS: u32 = 3;
 
-const KEY_BINDINGS_PTR_OFFSET: usize = 0xBD_7B30;
+pub(crate) const KEY_BINDINGS_PTR_OFFSET: usize = 0xBD_7B30;
 const JUMP_BINDING_OFFSET: usize = 0x50 + 34 * 8;
 
 const NEWS_TICKER_PTR_OFFSET: usize = 0xBE_4168;
@@ -639,12 +642,16 @@ unsafe fn read_neighbours(module: usize) -> Vec<Neighbour> {
         .collect()
 }
 
-/// Names only what the mod already knows from the hub's destination list.
+/// Names what the mod knows from the hub's destination list, and everyone the
+/// player can talk to between the floors of the Item World.
 unsafe fn actor_name(actor: usize) -> Option<String> {
     let event = read_i32(actor + HUB_ACTOR_EVENT_ID_OFFSET)?;
     let character = hub_actor_character_id(actor)?;
     if is_treasure_chest(event, character) {
         return Some("Treasure chest".to_string());
+    }
+    if event > 0 && in_item_world_rest_area(module_base().ok()?) {
+        return rest_area_person_name(actor);
     }
     let destination = matching_town_destination(event, character)?.1;
     Some(hub_destination_accessible_name(destination).to_string())
@@ -654,7 +661,7 @@ unsafe fn read_map(module: usize) -> Option<(HubMap, HubMap)> {
     let mask = strategy_assembly_room_collision_map(module)?;
     let cells = BATTLE_GRID_SIDE * BATTLE_GRID_SIDE;
     let bytes = read_memory_snapshot(module + MAP_CORNER_HEIGHTS_OFFSET, cells * 16)?;
-    let corners = bytes
+    let mut corners = bytes
         .chunks_exact(16)
         .map(|tile| {
             std::array::from_fn(|i| {
@@ -668,10 +675,43 @@ unsafe fn read_map(module: usize) -> Option<(HubMap, HubMap)> {
         })
         .collect::<Vec<[f32; 4]>>();
     let (width, height) = (mask.width as i32, mask.height as i32);
+    if in_item_world_rest_area(module) {
+        raise_ground(&mut corners, &rest_area_scenery(module));
+    }
     Some((
         HubMap::new(width, height, &mask.cells, Some(&corners)),
         HubMap::new(width, height, &mask.cells, None),
     ))
+}
+
+/// Objects that are stood on are part of the ground. Up is negative.
+fn raise_ground(corners: &mut [[f32; 4]], tops: &[(Tile, f32)]) {
+    for (tile, top) in tops {
+        if (0..SIDE).contains(&tile.0) && (0..SIDE).contains(&tile.1) {
+            for corner in &mut corners[tile_index(*tile)] {
+                *corner = corner.min(*top);
+            }
+        }
+    }
+}
+
+/// The crates, mushrooms and trees that rooms between floors are built from,
+/// with the height of their top.
+unsafe fn rest_area_scenery(module: usize) -> Vec<(Tile, f32)> {
+    (0..HUB_ACTOR_POOL_COUNT)
+        .filter_map(|slot| {
+            let actor = module + HUB_ACTOR_POOL_OFFSET + slot * HUB_ACTOR_STRIDE;
+            let scenery = read_u8(actor + HUB_ACTOR_ACTIVE_OFFSET)? != 0
+                && read_i32(actor + HUB_ACTOR_EVENT_ID_OFFSET)? == 0
+                && SCENERY_CHARACTER_IDS.contains(&hub_actor_character_id(actor)?);
+            if !scenery {
+                return None;
+            }
+            let [x, bottom, y] = read_f32_triple_at(actor + BATTLE_ACTOR_WORLD_X_OFFSET)?;
+            let top = bottom - read_f32_scalar_at(actor + ACTOR_HEIGHT_OFFSET)?;
+            top.is_finite().then(|| (world_tile((x, y)), top))
+        })
+        .collect()
 }
 
 fn obstacles(actors: &[Neighbour], walk: &HubWalk, target_slot: usize) -> HashSet<Tile> {
@@ -686,7 +726,7 @@ fn obstacles(actors: &[Neighbour], walk: &HubWalk, target_slot: usize) -> HashSe
         .collect()
 }
 
-fn key_code_name(code: usize) -> Option<&'static str> {
+pub(crate) fn key_code_name(code: usize) -> Option<&'static str> {
     const LETTERS: [(usize, [&str; 10]); 3] = [
         (16, ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"]),
         (30, ["A", "S", "D", "F", "G", "H", "J", "K", "L", ""]),
@@ -1337,7 +1377,8 @@ pub(crate) unsafe fn poll_hub_walk(frame: u64) {
     let idle = frame.saturating_sub(last_walk);
     let position = (last_walk != 0
         && idle <= HEARTBEAT_FRAMES
-        && read_u8(module + GAME_SCENE_KIND_GLOBAL_OFFSET) == Some(0)
+        && (read_u8(module + GAME_SCENE_KIND_GLOBAL_OFFSET) == Some(0)
+            || in_item_world_rest_area(module))
         && live_hub_query_ui_owner(frame).is_none()
         && running_event_dialogue(module).is_none())
     .then(|| player_position(CONTROLLER.load(Ordering::SeqCst)))
@@ -1641,6 +1682,7 @@ mod tests {
                 event_id: 0,
                 character_id: 5000,
                 destination_index: usize::MAX,
+                name: None,
             },
             name: "Goal".to_string(),
             map,
@@ -1957,6 +1999,7 @@ mod tests {
                 event_id: 0,
                 character_id: 5000,
                 destination_index: usize::MAX,
+                name: None,
             },
             name: "Goal".to_string(),
             map,
@@ -2228,6 +2271,7 @@ mod tests {
                     event_id: 0,
                     character_id: 5000,
                     destination_index: usize::MAX,
+                    name: None,
                 },
                 name: "Goal".to_string(),
                 map,
@@ -2271,5 +2315,38 @@ mod tests {
             }
             assert_eq!(said, ["Camera turned. S, 24 steps."], "held={held}");
         }
+    }
+
+    #[test]
+    fn objects_that_are_stood_on_are_ground() {
+        const SIZE: i32 = 5;
+        let mask = vec![0u8; (SIDE * SIDE) as usize];
+        let mut corners = vec![[0.0f32; 4]; (SIDE * SIDE) as usize];
+        for x in 0..SIZE {
+            for y in 0..SIZE {
+                corners[tile_index((x, y))] = [-12.0; 4];
+            }
+        }
+        // Low mushrooms, one a little higher, one crate up, and a tree.
+        raise_ground(
+            &mut corners,
+            &[
+                ((1, 1), -24.0),
+                ((1, 2), -24.0),
+                ((1, 3), -30.0),
+                ((2, 1), -36.0),
+                ((0, 1), -50.0),
+                ((-1, 200), -50.0),
+            ],
+        );
+        let map = HubMap::new(SIZE, SIZE, &mask, Some(&corners));
+        let step = |tile: Tile, direction: Direction| {
+            let bit = DIRECTIONS.iter().position(|d| *d == direction).unwrap();
+            (map.exits[tile_index(tile)] & (1 << bit) != 0).then(|| map.needs_jump(tile, bit))
+        };
+        assert_eq!(step((1, 1), (0, 1)), Some(false));
+        assert_eq!(step((1, 2), (0, 1)), Some(false));
+        assert_eq!(step((1, 1), (1, 0)), Some(true));
+        assert_eq!(step((1, 1), (-1, 0)), None);
     }
 }

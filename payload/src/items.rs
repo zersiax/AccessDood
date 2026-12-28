@@ -76,6 +76,7 @@ const EQUIPMENT_PREVIEW_CHARACTER_OFFSET: usize = 0x3_20B8;
 static EQUIPMENT_LIST_WATCH: Mutex<EquipmentListWatch> = Mutex::new(EquipmentListWatch {
     focus: None,
     frames: 0,
+    order: None,
 });
 
 /// Where the cursor is in the list of items for a slot.
@@ -86,6 +87,8 @@ pub(crate) struct EquipmentListFocus {
     pub(crate) worn_id: u32,
     /// Item record, position and count. `None` when the list is empty.
     pub(crate) item: Option<(usize, i32, i32)>,
+    /// How the list is ordered, and 1 or -1 for the direction.
+    pub(crate) sort: Option<(i32, i32)>,
 }
 
 /// Slots often offer the same item at the same position, so opening a list
@@ -94,6 +97,8 @@ pub(crate) struct EquipmentListFocus {
 pub(crate) struct EquipmentListWatch {
     focus: Option<EquipmentListFocus>,
     frames: u32,
+    /// The order that was in use when the list was last read.
+    order: Option<(i32, i32)>,
 }
 
 impl EquipmentListWatch {
@@ -106,6 +111,15 @@ impl EquipmentListWatch {
         };
         self.focus = focus;
         self.focus.is_some() && self.frames == EQUIPMENT_LIST_SETTLE_FRAMES
+    }
+
+    /// How the list is sorted, if that changed since it was last read.
+    pub(crate) fn take_new_order(&mut self) -> Option<String> {
+        let order = self.focus.as_ref()?.sort?;
+        let previous = self.order.replace(order);
+        (previous.is_some() && previous != Some(order))
+            .then(|| equipment_sort_label(order))
+            .flatten()
     }
 }
 
@@ -680,6 +694,29 @@ pub(crate) fn empty_equipment_list_message(
     }
 }
 
+const EQUIPMENT_SORT_DIRECTION_OFFSET: usize = 0xA0_296C;
+const EQUIPMENT_SORT_KIND_OFFSET: usize = 0x557_4AF8;
+
+unsafe fn equipment_list_sort(module: usize) -> Option<(i32, i32)> {
+    Some((
+        read_i32(module.checked_add(EQUIPMENT_SORT_KIND_OFFSET)?)?,
+        read_i32(module.checked_add(EQUIPMENT_SORT_DIRECTION_OFFSET)?)?,
+    ))
+}
+
+pub(crate) fn equipment_sort_label((kind, direction): (i32, i32)) -> Option<String> {
+    let label = match kind {
+        0 => "type",
+        1 => "rarity",
+        2 => "level",
+        3 => "Item World floor",
+        4 => "number of Innocents",
+        _ => return None,
+    };
+    let reversed = if direction < 0 { ", reversed" } else { "" };
+    Some(format!("Sorted by {label}{reversed}."))
+}
+
 unsafe fn equipment_list_focus(module: usize, root: usize) -> Option<EquipmentListFocus> {
     if let Some(worn) = empty_equipment_list_snapshot(module, root) {
         return Some(EquipmentListFocus {
@@ -687,6 +724,7 @@ unsafe fn equipment_list_focus(module: usize, root: usize) -> Option<EquipmentLi
             slot: worn.slot,
             worn_id: worn.item_id,
             item: None,
+            sort: None,
         });
     }
     if read_i32(root.checked_add(EQUIPMENT_STATE_OFFSET)?)? != EQUIPMENT_ITEM_LIST_STATE
@@ -705,6 +743,7 @@ unsafe fn equipment_list_focus(module: usize, root: usize) -> Option<EquipmentLi
         slot,
         worn_id: read_u32(worn.checked_add(ITEM_INSTANCE_ID_OFFSET)?)?,
         item: Some((selection.item_record, selection.selected, selection.count)),
+        sort: equipment_list_sort(module),
     })
 }
 
@@ -747,9 +786,13 @@ fn poll_equipment_list(frame: u64) {
     };
     let focus =
         unsafe { active_equipment_root().and_then(|root| equipment_list_focus(module, root)) };
-    let due = EQUIPMENT_LIST_WATCH
+    let (due, new_order) = EQUIPMENT_LIST_WATCH
         .lock()
-        .is_ok_and(|mut watch| watch.observe(focus.clone()));
+        .map(|mut watch| {
+            let due = watch.observe(focus.clone());
+            (due, if due { watch.take_new_order() } else { None })
+        })
+        .unwrap_or((false, None));
     let Some(focus) = focus.filter(|_| due) else {
         return;
     };
@@ -759,6 +802,10 @@ fn poll_equipment_list(frame: u64) {
             frame, focus
         ));
         return;
+    };
+    let message = match new_order {
+        Some(order) => format!("{order} {message}"),
+        None => message,
     };
     let spoken = speak(&message, true);
     log_line(&format!(

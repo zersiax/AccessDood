@@ -25,16 +25,21 @@ mod battle_events;
 mod battle_footprint;
 mod battle_forecast;
 mod battle_map;
+mod battle_panels;
 mod battle_target_cycle;
 mod battle_tower;
 mod battle_units;
+mod chara_board;
 mod chara_world;
 mod confirm_prompt;
 mod details;
 mod dialogue;
+mod dialogue_ahead;
 mod dialogue_speaker;
 mod dimension_guide;
 mod facilities;
+mod geo_overview;
+mod growth;
 mod hook;
 mod hub;
 mod hub_probe;
@@ -45,6 +50,7 @@ mod items;
 mod main_menu;
 mod memory;
 mod menu_registry;
+mod opened_lists;
 mod quest;
 mod record_rows;
 mod recruiter;
@@ -56,6 +62,7 @@ mod specialty_shops;
 mod speech;
 mod squad_shop;
 mod status;
+mod story_pictures;
 mod strategy_assembly;
 mod strings;
 mod text_hooks;
@@ -69,17 +76,22 @@ use battle_events::*;
 use battle_footprint::*;
 use battle_forecast::*;
 use battle_map::*;
+use battle_panels::*;
 use battle_target_cycle::*;
 use battle_tower::*;
 use battle_units::*;
+use chara_board::*;
 use chara_world::*;
 use confirm_prompt::*;
 use details::*;
 use dialogue::*;
+use dialogue_ahead::*;
 use dialogue_speaker::*;
 use dimension_guide::*;
 use facilities::*;
 use game_text::*;
+use geo_overview::*;
+use growth::*;
 use hook::*;
 use hub::*;
 use hub_probe::*;
@@ -90,6 +102,7 @@ use items::*;
 use main_menu::*;
 use memory::*;
 use menu_registry::*;
+use opened_lists::*;
 use quest::*;
 use record_rows::*;
 use recruiter::*;
@@ -98,6 +111,7 @@ use shop_details::*;
 use specialty_shops::*;
 use squad_shop::*;
 use status::*;
+use story_pictures::*;
 use strategy_assembly::*;
 use strings::*;
 use text_hooks::*;
@@ -779,8 +793,10 @@ struct SkillShopEnhancementDetail {
     next_power_cost: Option<u32>,
     next_area_cost: Option<u32>,
     current_mana: u32,
-    /// Power now, one enhancement higher and one lower.
-    power: [Option<i64>; 3],
+    /// SP cost now, one enhancement higher and one lower.
+    sp_cost: [Option<i64>; 3],
+    /// The tiles the skill hits, and how far away it can be aimed.
+    shape: Option<String>,
     menu: Option<SkillShopEnhancementMenuSnapshot>,
 }
 
@@ -1847,7 +1863,7 @@ enum BattleBonusAwardKind {
     Item,
     Hl(i32),
     Exp(i32),
-    BonusGauge(i32),
+    ItemLevel(i32),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2717,6 +2733,8 @@ unsafe extern "system" fn hooked_present(
     poll_recruiter_speech(frame);
     poll_record_panel_speech(frame);
     poll_battle_base_panel_location(frame);
+    poll_item_world_floor(frame);
+    poll_item_world_rest_area(frame);
     poll_battle_main_menu_speech(frame);
     poll_battle_command_speech(frame);
     poll_battle_skill_speech(frame);
@@ -2727,6 +2745,7 @@ unsafe extern "system" fn hooked_present(
     poll_hub_walk(frame);
     poll_pending_hub_activation(frame);
     poll_chara_world(frame);
+    poll_chara_board(frame);
     poll_screen_text(frame);
     // F12 arms a closed-loop room navigator. It observes movement after the
     // current physical-key snapshot and announces only changed commands,
@@ -2743,6 +2762,7 @@ unsafe extern "system" fn hooked_present(
     // interrupt=false path preserves their order without cutting off either
     // the cursor announcement or an earlier hit.
     poll_battle_result_speech_runtime(frame);
+    poll_bonus_gauge(frame);
     poll_battle_bonus_screen_speech(frame);
     poll_battle_probe(frame);
     poll_battle_forecast_probe(frame);
@@ -2764,8 +2784,11 @@ unsafe extern "system" fn hooked_present(
     poll_status_page_speech(frame);
     poll_status_page_detail_hotkeys(frame);
     poll_battle_result_hotkey(frame);
+    poll_geo_overview(frame);
+    poll_growth(frame);
     poll_evility_management_speech(frame);
     poll_equipment_speech(frame);
+    poll_story_pictures(frame);
     drain_dialogue_speech();
     drain_text_queue_speech();
     drain_main_menu_speech();
@@ -2937,7 +2960,15 @@ unsafe extern "system" fn hooked_present(
                     ));
                 }
                 BattleFootprintExplorerOpenOutcome::NotApplicable => {
-                    if let Some(snapshot) = battle_snapshot.as_ref() {
+                    if let Some(message) = battle_snapshot
+                        .as_ref()
+                        .and_then(|snapshot| geo_panel_detail(snapshot))
+                    {
+                        let spoken = speak(&message, true);
+                        log_line(&format!(
+                            "F12 geo panel detail frame={frame} speech={spoken} message={message:?}"
+                        ));
+                    } else if let Some(snapshot) = battle_snapshot.as_ref() {
                         announce_selected_battle_unit(frame, snapshot);
                     } else if module_base()
                         .ok()
@@ -3071,6 +3102,8 @@ struct HubInteractableActor {
     event_id: i32,
     character_id: i32,
     destination_index: usize,
+    /// For someone who isn't in the hub's list.
+    name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

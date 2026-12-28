@@ -107,14 +107,8 @@ pub(crate) fn reset_dimension_guide_speech() {
     );
 }
 
-pub(crate) fn format_dimension_guide_speech(
-    label: &str,
-    selected: i32,
-    count: i32,
-    inner_stage: bool,
-) -> String {
-    let kind = if inner_stage { "Stage" } else { "Destination" };
-    format!("{}: {}, {} of {}", kind, label, selected + 1, count)
+pub(crate) fn format_dimension_guide_speech(label: &str, selected: i32, count: i32) -> String {
+    format!("{}, {} of {}", label, selected + 1, count)
 }
 
 pub(crate) unsafe fn dimension_guide_controller_selection(
@@ -382,7 +376,7 @@ pub(crate) unsafe fn poll_dimension_guide_speech(frame: u64) {
     };
 
     DIMENSION_GUIDE_PROCESSED_GENERATION.store(generation, Ordering::SeqCst);
-    let message = format_dimension_guide_speech(&label, selected as i32, count, inner_stage);
+    let message = format_dimension_guide_speech(&label, selected as i32, count);
     let spoken = speak(&message, true);
     log_line(&format!(
         "dimension_guide_speak frame={} generation={} layer={} selected={} speech={} message={:?}",

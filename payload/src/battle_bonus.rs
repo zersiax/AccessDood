@@ -387,7 +387,7 @@ pub(crate) fn decode_battle_bonus_awards(
                 BattleBonusAwardKind::Exp(amount.unwrap_or_default())
             }
             3 if amount.is_some_and(|value| value > 0) => {
-                BattleBonusAwardKind::BonusGauge(amount.unwrap_or_default())
+                BattleBonusAwardKind::ItemLevel(amount.unwrap_or_default())
             }
             _ => continue,
         };
@@ -407,9 +407,7 @@ where
             .unwrap_or_else(|| "item".to_string()),
         BattleBonusAwardKind::Hl(amount) => format!("{} HL", amount),
         BattleBonusAwardKind::Exp(amount) => format!("{} EXP", amount),
-        BattleBonusAwardKind::BonusGauge(amount) => {
-            format!("Bonus Gauge plus {}", amount)
-        }
+        BattleBonusAwardKind::ItemLevel(amount) => format!("Item level plus {amount}"),
     }
 }
 
@@ -794,4 +792,204 @@ pub(crate) fn install_battle_deploy_update_hook() -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// How long the gauge has to rest before it is read, so that one attack is one
+/// message.
+const GAUGE_SETTLE_FRAMES: u64 = 30;
+const GAUGE_PER_BONUS: i32 = 100;
+const TOP_BONUS: i32 = BATTLE_BONUS_MAX_ROWS as i32 - 1;
+
+/// The Bonus Gauge as one number: 100 for each Bonus, plus what is on the way
+/// to the next.
+#[derive(Default)]
+struct BonusGauge {
+    manager: usize,
+    spoken: i32,
+    latest: i32,
+    changed_frame: u64,
+}
+
+impl BonusGauge {
+    /// The old and new value, once a change is ready to be read.
+    fn update(
+        &mut self,
+        frame: u64,
+        manager: usize,
+        value: i32,
+        executing: bool,
+    ) -> Option<(i32, i32)> {
+        // An empty gauge is a new battle or a new Item World floor.
+        if self.manager != manager || value == 0 {
+            *self = Self {
+                manager,
+                spoken: value,
+                latest: value,
+                changed_frame: frame,
+            };
+            return None;
+        }
+        if self.latest != value {
+            self.latest = value;
+            self.changed_frame = frame;
+        }
+        // While orders are carried out, only a new Bonus is worth a message
+        // of its own. The rest is added up until they are done.
+        let new_bonus = value / GAUGE_PER_BONUS != self.spoken / GAUGE_PER_BONUS;
+        if self.spoken == value
+            || frame.saturating_sub(self.changed_frame) < GAUGE_SETTLE_FRAMES
+            || (executing && !new_bonus)
+        {
+            return None;
+        }
+        Some((std::mem::replace(&mut self.spoken, value), value))
+    }
+}
+
+/// `prize` names what the Bonus at a position gives.
+fn bonus_gauge_text(old: i32, new: i32, prize: impl Fn(i32) -> Option<String>) -> String {
+    let (old_bonus, bonus) = (old / GAUGE_PER_BONUS, new / GAUGE_PER_BONUS);
+    let progress = new % GAUGE_PER_BONUS;
+    if new < old {
+        return format!("Bonus Gauge down to Bonus {bonus}, {progress} of {GAUGE_PER_BONUS}.");
+    }
+    if bonus == old_bonus {
+        return format!(
+            "Bonus Gauge up {} to {progress} of {GAUGE_PER_BONUS}.",
+            new - old
+        );
+    }
+    let mut text = (old_bonus + 1..=bonus)
+        .map(|reached| match prize(reached) {
+            Some(prize) => format!("Bonus {reached} reached: {prize}."),
+            None => format!("Bonus {reached} reached."),
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    text.push_str(&if bonus >= TOP_BONUS {
+        " That is the highest.".to_string()
+    } else {
+        format!(" Bonus Gauge {progress} of {GAUGE_PER_BONUS}.")
+    });
+    text
+}
+
+unsafe fn bonus_prize(base: usize, bonus: i32) -> Option<String> {
+    let table = base.checked_add(BATTLE_BONUS_TABLE_OFFSET)?;
+    let rows = read_memory_snapshot(table, BATTLE_BONUS_MAX_ROWS * BATTLE_BONUS_ROW_STRIDE)?;
+    let awards = decode_battle_bonus_awards(&rows, bonus);
+    let award = awards.iter().find(|award| award.bonus as i32 == bonus)?;
+    Some(format_battle_bonus_award(award, &mut |index: usize| {
+        item_instance_display_name(base, table + index * BATTLE_BONUS_ROW_STRIDE)
+    }))
+}
+
+static BONUS_GAUGE: Mutex<Option<BonusGauge>> = Mutex::new(None);
+
+pub(crate) unsafe fn poll_bonus_gauge(frame: u64) {
+    let Ok(base) = module_base() else {
+        return;
+    };
+    let Ok(mut gauge) = BONUS_GAUGE.lock() else {
+        return;
+    };
+    let Some((manager, kind)) = active_battle_manager(base).filter(|_| battle_is_running(base))
+    else {
+        *gauge = None;
+        return;
+    };
+    let (Some(bonus), Some(progress)) = (
+        read_i32(manager + BATTLE_BONUS_LIVE_RANK_OFFSET)
+            .filter(|bonus| (0..=TOP_BONUS).contains(bonus)),
+        read_i32(manager + BATTLE_BONUS_LIVE_PROGRESS_OFFSET)
+            .filter(|progress| (0..GAUGE_PER_BONUS).contains(progress)),
+    ) else {
+        return;
+    };
+    // Nothing more can be won at the top.
+    let progress = if bonus == TOP_BONUS { 0 } else { progress };
+    let executing = kind == BATTLE_EXECUTE_MANAGER_KIND;
+    let Some((old, new)) = gauge.get_or_insert_with(BonusGauge::default).update(
+        frame,
+        manager,
+        bonus * GAUGE_PER_BONUS + progress,
+        executing,
+    ) else {
+        return;
+    };
+    drop(gauge);
+    let message = bonus_gauge_text(old, new, |bonus| bonus_prize(base, bonus));
+    remember_battle_results(std::slice::from_ref(&message));
+    let spoken = speak(&message, false);
+    log_line(&format!(
+        "bonus_gauge_speak frame={frame} kind={kind} old={old} new={new} speech={spoken} message={message:?}"
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gauge_is_read_once_it_rests() {
+        let mut gauge = BonusGauge::default();
+        assert_eq!(gauge.update(0, 1, 20, false), None);
+        assert_eq!(gauge.update(100, 1, 30, false), None);
+        assert_eq!(gauge.update(120, 1, 40, false), None);
+        assert_eq!(gauge.update(149, 1, 40, false), None);
+        assert_eq!(gauge.update(150, 1, 40, false), Some((20, 40)));
+        assert_eq!(gauge.update(200, 1, 40, false), None);
+    }
+
+    #[test]
+    fn small_steps_wait_until_the_orders_are_done() {
+        let mut gauge = BonusGauge::default();
+        gauge.update(0, 1, 20, false);
+        gauge.update(10, 1, 30, true);
+        assert_eq!(gauge.update(90, 1, 30, true), None);
+        gauge.update(100, 1, 45, true);
+        assert_eq!(gauge.update(200, 1, 45, false), Some((20, 45)));
+        // A new Bonus is read at once.
+        gauge.update(210, 1, 110, true);
+        assert_eq!(gauge.update(240, 1, 110, true), Some((45, 110)));
+    }
+
+    #[test]
+    fn a_new_battle_or_floor_starts_silently() {
+        let mut gauge = BonusGauge::default();
+        gauge.update(0, 1, 350, false);
+        assert_eq!(gauge.update(100, 1, 0, false), None);
+        assert_eq!(gauge.update(200, 1, 0, false), None);
+        assert_eq!(gauge.update(300, 2, 40, false), None);
+        assert_eq!(gauge.update(400, 2, 40, false), None);
+    }
+
+    #[test]
+    fn a_change_says_what_was_reached() {
+        let prize = |bonus| (bonus != 2).then(|| "1250 HL".to_string());
+        assert_eq!(
+            bonus_gauge_text(20, 45, prize),
+            "Bonus Gauge up 25 to 45 of 100."
+        );
+        assert_eq!(
+            bonus_gauge_text(20, 215, prize),
+            "Bonus 1 reached: 1250 HL. Bonus 2 reached. Bonus Gauge 15 of 100."
+        );
+        assert_eq!(
+            bonus_gauge_text(880, 900, prize),
+            "Bonus 9 reached: 1250 HL. That is the highest."
+        );
+        assert_eq!(
+            bonus_gauge_text(250, 150, prize),
+            "Bonus Gauge down to Bonus 1, 50 of 100."
+        );
+    }
+
+    #[test]
+    fn item_world_battles_count_as_battles() {
+        assert!(is_battle_scene(1));
+        assert!(is_battle_scene(3));
+        assert!(!is_battle_scene(0));
+        assert!(!is_battle_scene(u8::MAX));
+    }
 }

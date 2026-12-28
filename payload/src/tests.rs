@@ -785,7 +785,7 @@ fn battle_bonus_list_preserves_bonus_order_and_all_award_types() {
             },
             BattleBonusAward {
                 bonus: 3,
-                kind: BattleBonusAwardKind::BonusGauge(2),
+                kind: BattleBonusAwardKind::ItemLevel(2),
             },
             BattleBonusAward {
                 bonus: 4,
@@ -801,7 +801,7 @@ fn battle_bonus_list_preserves_bonus_order_and_all_award_types() {
         })
         .as_deref(),
         Some(
-            "Battle rewards. Bonus 0, 1250 HL. Bonus 1, Common Orb. Bonus 2, 75 EXP. Bonus 3, Bonus Gauge plus 2. Bonus 4, Netherworld Curry."
+            "Battle rewards. Bonus 0, 1250 HL. Bonus 1, Common Orb. Bonus 2, 75 EXP. Bonus 3, Item level plus 2. Bonus 4, Netherworld Curry."
         )
     );
     assert!(decode_battle_bonus_awards(&snapshot, -1).is_empty());
@@ -1670,12 +1670,12 @@ fn dimension_guide_controller_names_destinations_and_stages() {
         None
     );
     assert_eq!(
-        format_dimension_guide_speech("Blood Parch", 1, 5, false),
-        "Destination: Blood Parch, 2 of 5"
+        format_dimension_guide_speech("Blood Parch", 1, 5),
+        "Blood Parch, 2 of 5"
     );
     assert_eq!(
-        format_dimension_guide_speech("Dried Up Wasteland", 0, 4, true),
-        "Stage: Dried Up Wasteland, 1 of 4"
+        format_dimension_guide_speech("Dried Up Wasteland", 0, 4),
+        "Dried Up Wasteland, 1 of 4"
     );
 
     let mut controller_bytes = vec![0u8; 0x2060];
@@ -2000,18 +2000,19 @@ fn skill_shop_speech_is_concise_on_navigation_and_detailed_on_f12() {
             next_power_cost: Some(80),
             next_area_cost: Some(20),
             current_mana: 198,
-            power: [Some(100), Some(110), None],
+            sp_cost: [Some(100), Some(110), None],
+            shape: None,
             menu: None,
         }),
         evility: None,
     };
     assert_eq!(
         format_skill_shop_speech(None, &snapshot, false),
-        "Killia. Strengthen Skill. Macrocosm, 2 of 5. Power 100. Power enhancement +0. Next Power enhancement costs 80 Mana."
+        "Killia. Strengthen Skill. Macrocosm, 2 of 5. Costs 100 SP. Power enhancement +0. Next Power enhancement costs 80 Mana."
     );
     assert_eq!(
         format_skill_shop_speech(None, &snapshot, true),
-        "Killia. Strengthen Skill. Macrocosm, 2 of 5. Power 100. Power enhancement +0. Next Power enhancement costs 80 Mana. Deals massive damage."
+        "Killia. Strengthen Skill. Macrocosm, 2 of 5. Costs 100 SP. Power enhancement +0. Next Power enhancement costs 80 Mana. Deals massive damage."
     );
 
     let next = SkillShopSpeechSnapshot {
@@ -2025,7 +2026,7 @@ fn skill_shop_speech_is_concise_on_navigation_and_detailed_on_f12() {
     };
     assert_eq!(
         format_skill_shop_speech(Some(&snapshot), &next, false),
-        "Rising Dragon, 3 of 5. Power 100. Power enhancement +0. Next Power enhancement costs 80 Mana."
+        "Rising Dragon, 3 of 5. Costs 100 SP. Power enhancement +0. Next Power enhancement costs 80 Mana."
     );
 
     let converted = SkillShopSpeechSnapshot {
@@ -2104,7 +2105,8 @@ fn skill_shop_enhancement_choices_report_levels_costs_and_available_mana() {
             next_power_cost: Some(320),
             next_area_cost: Some(40),
             current_mana: 198,
-            power: [Some(120), Some(130), Some(110)],
+            sp_cost: [Some(120), Some(130), Some(110)],
+            shape: Some("Single panel".to_string()),
             menu: Some(SkillShopEnhancementMenuSnapshot {
                 control: 0x23150,
                 selected,
@@ -2119,12 +2121,12 @@ fn skill_shop_enhancement_choices_report_levels_costs_and_available_mana() {
     let strengthen = snapshot_for(0);
     assert_eq!(
         format_skill_shop_speech(None, &strengthen, false),
-        "Killia. Strengthen Skill. Fire. Strengthen Power, 1 of 3. Power enhancement +2 to +3. Power 120 to 130. Costs 320 Mana. 198 Mana available. Insufficient Mana."
+        "Killia. Strengthen Skill. Fire. Strengthen Power, 1 of 3. Power enhancement +2 to +3. SP cost 120 to 130. Costs 320 Mana. 198 Mana available. Insufficient Mana."
     );
     let weaken = snapshot_for(1);
     assert_eq!(
         format_skill_shop_speech(Some(&strengthen), &weaken, false),
-        "Weaken Power, 2 of 3. Power enhancement +2 to +1. Power 120 to 110. No Mana cost."
+        "Weaken Power, 2 of 3. Power enhancement +2 to +1. SP cost 120 to 110. No Mana cost."
     );
     let area = snapshot_for(2);
     assert_eq!(
@@ -3071,6 +3073,7 @@ fn hub_interactable_preference_selects_dimension_guide() {
             event_id: catalog[hospital].shop_type,
             character_id: catalog[hospital].character_id,
             destination_index: hospital,
+            name: None,
         },
         HubInteractableActor {
             slot: 3,
@@ -3078,6 +3081,7 @@ fn hub_interactable_preference_selects_dimension_guide() {
             event_id: catalog[dimension_guide].shop_type,
             character_id: catalog[dimension_guide].character_id,
             destination_index: dimension_guide,
+            name: None,
         },
     ];
 
@@ -3103,6 +3107,7 @@ fn hub_interactable_cycle_wraps_in_both_directions() {
             event_id: catalog[hospital].shop_type,
             character_id: catalog[hospital].character_id,
             destination_index: hospital,
+            name: None,
         },
         HubInteractableActor {
             slot: 1,
@@ -3110,6 +3115,7 @@ fn hub_interactable_cycle_wraps_in_both_directions() {
             event_id: catalog[dimension_guide].shop_type,
             character_id: catalog[dimension_guide].character_id,
             destination_index: dimension_guide,
+            name: None,
         },
     ];
 
@@ -3203,7 +3209,7 @@ fn base_panel_is_a_tile_feature_instead_of_an_empty_unit_slot() {
             1,
             &[],
             &[],
-            true,
+            Some(BattlePanel::Base),
             None,
             None,
             None,
@@ -3252,7 +3258,7 @@ fn tutorial_tile_identifies_geo_panel_and_change_symbol() {
             4,
             &[0],
             &units,
-            false,
+            None,
             Some(BattleGeoColor::Blue),
             None,
             None,
@@ -3321,7 +3327,7 @@ fn exploration_modes_split_concise_and_full_tile_details() {
             1,
             &[],
             &[],
-            false,
+            None,
             None,
             Some(-37),
             Some(-13),
@@ -3339,7 +3345,7 @@ fn exploration_modes_split_concise_and_full_tile_details() {
             1,
             &[],
             &[],
-            false,
+            None,
             None,
             Some(-37),
             Some(-13),
@@ -7151,6 +7157,7 @@ fn hub_chests_are_recognised_and_cycled_one_by_one() {
         event_id: 0,
         character_id: 5000,
         destination_index: usize::MAX,
+        name: None,
     };
     let chests = [chest(40), chest(41), chest(42)];
     assert_eq!(
@@ -7597,6 +7604,7 @@ fn every_opened_equipment_list_is_read_even_with_the_same_item() {
             slot,
             worn_id: 5,
             item: Some((9, selected, 2)),
+            sort: Some((0, 1)),
         })
     };
     let mut watch = EquipmentListWatch::default();
@@ -7609,6 +7617,78 @@ fn every_opened_equipment_list_is_read_even_with_the_same_item() {
     assert_eq!(spoken(None), 0);
     assert_eq!(spoken(focus(3, 1)), 1);
     assert_eq!(spoken(focus(4, 1)), 1);
+}
+
+#[test]
+fn a_new_equipment_order_is_named_once() {
+    let mut watch = EquipmentListWatch::default();
+    let mut order = |sort| {
+        watch.observe(Some(EquipmentListFocus {
+            root: 1,
+            slot: 0,
+            worn_id: 5,
+            item: Some((9, 0, 2)),
+            sort: Some(sort),
+        }));
+        watch.take_new_order()
+    };
+    assert_eq!(order((0, 1)), None);
+    assert_eq!(order((2, 1)).as_deref(), Some("Sorted by level."));
+    assert_eq!(order((2, 1)), None);
+    assert_eq!(
+        order((2, -1)).as_deref(),
+        Some("Sorted by level, reversed.")
+    );
+}
+
+#[test]
+fn out_of_range_says_why() {
+    let beyond = |detail: &str| Some(OutOfRangeReason::Beyond(detail.to_string()));
+    let from = (5, 5);
+    assert_eq!(
+        out_of_range_reason(3, false, from, from),
+        Some(OutOfRangeReason::OwnTile)
+    );
+    assert_eq!(
+        out_of_range_reason(3, false, from, (7, 7)),
+        beyond("1 tile too far")
+    );
+    assert_eq!(
+        out_of_range_reason(3, true, from, (6, 6)),
+        beyond("straight lines only")
+    );
+    assert_eq!(
+        out_of_range_reason(3, true, from, (9, 7)),
+        beyond("3 tiles too far, straight lines only")
+    );
+    // Within reach, so the reason lies elsewhere.
+    assert_eq!(out_of_range_reason(3, false, from, (6, 6)), None);
+    assert_eq!(format_skill_reach(4, true), "Range 4, straight lines only");
+}
+
+#[test]
+fn geo_effects_give_their_own_reason_for_closing_a_tile() {
+    // 1 is Lonely, 5 is No Entry and 6 is Absolute Area.
+    assert_eq!(geo_entry_refusal_text_id(1), Some(0x2F1C));
+    assert_eq!(geo_entry_refusal_text_id(5), Some(0x2F20));
+    assert_eq!(geo_entry_refusal_text_id(6), Some(0x2F21));
+    assert_eq!(geo_entry_refusal_text_id(0), None);
+    assert_eq!(geo_entry_refusal_text_id(7), None);
+}
+
+#[test]
+fn geo_effects_say_which_way_they_go() {
+    assert_eq!(geo_effect_direction(5), Some("up"));
+    assert_eq!(geo_effect_direction(46), Some("down"));
+    assert_eq!(geo_effect_direction(12), None);
+    assert_eq!(
+        complete_geo_effect_help("ATK power increases for units on", Some("Panel")),
+        "ATK power increases for units on Panel."
+    );
+    assert_eq!(
+        complete_geo_effect_help("Panels expand outward away from the Panel.", Some("Panel")),
+        "Panels expand outward away from the Panel."
+    );
 }
 
 #[test]
@@ -7670,4 +7750,50 @@ fn explanation_rows_lose_their_bullet_and_odd_letter() {
         format_generic_menu_speech("\u{30FB}Make Citi}en", 3, 6, None),
         "Make Citizen, 4 of 6"
     );
+}
+
+#[test]
+fn numbered_tutorial_pages_are_all_read() {
+    let pages: [&[&str]; 9] = [
+        &["There are several ways to fill up the", "Revenge Gauge."],
+        &["1. You or your allies take damage."],
+        &["2. Your allies are defeated."],
+        &["3. You defeat an enemy that is in", "Revenge Mode."],
+        &[
+            "So when you're in Revenge Mode, you get",
+            "the following benefits.",
+        ],
+        &["1. Your critical rate becomes 100％."],
+        &["2. The SP cost for all skills becomes 1."],
+        &["3. Reduce damage taken by 25％."],
+        &["Wow! You can attack all you want, dood!"],
+    ];
+    let mut state = ActiveDialogueState::empty();
+    let mut frame = 2;
+    let mut spoken = Vec::new();
+    for page in pages {
+        // Each page is typed letter by letter, then waits for a key press.
+        for row in 0..page.len() {
+            let letters: Vec<char> = page[row].chars().collect();
+            let pause = if row + 1 == page.len() { 30 } else { 0 };
+            for typed in 1..=letters.len() + pause {
+                let partial: String = letters.iter().take(typed).collect();
+                let current: [String; 3] = std::array::from_fn(|index| match index {
+                    _ if index < row => page[index].to_string(),
+                    _ if index == row => {
+                        decode_utf8_dialogue_text(partial.as_bytes()).unwrap_or_default()
+                    }
+                    _ => String::new(),
+                });
+                frame += 1;
+                if current.iter().all(String::is_empty) {
+                    continue;
+                }
+                update_active_dialogue_state(&mut state, 0x10000, frame, current);
+                spoken.extend(take_stable_dialogue_announcement(&mut state, frame));
+            }
+        }
+    }
+    let expected: Vec<String> = pages.iter().map(|page| page.join(" ")).collect();
+    assert_eq!(spoken, expected);
 }

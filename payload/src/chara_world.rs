@@ -1,8 +1,8 @@
-//! Chara World event messages.
+//! Chara World event messages. The board itself is in `chara_board.rs`.
 
 use super::*;
 
-const BOARD_PTR_OFFSET: usize = 0x7B5_9DE0;
+pub(crate) const CHARA_WORLD_BOARD_PTR_OFFSET: usize = 0x7B5_9DE0;
 const MESSAGE_TIMER: usize = 0x7_F6CC;
 const MESSAGE_TIMER_END: i32 = 0x1B;
 const MESSAGE_LINES: [usize; 2] = [0x7_F6D8, 0x7_F758];
@@ -27,7 +27,7 @@ fn is_new(previous: Option<&Message>, current: &Message) -> bool {
 }
 
 unsafe fn current_message(module: usize) -> Option<Message> {
-    let board = read_usize(module.checked_add(BOARD_PTR_OFFSET)?)?;
+    let board = read_usize(module.checked_add(CHARA_WORLD_BOARD_PTR_OFFSET)?)?;
     if board < 0x10000 {
         return None;
     }
