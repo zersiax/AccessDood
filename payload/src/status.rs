@@ -76,6 +76,14 @@ pub(crate) const STATUS_PAGE_CLASS_VISIBLE_ROWS: i32 = 9;
 
 pub(crate) const STATUS_PAGE_MAX_CLASS_ENTRIES: usize = 53;
 
+/// Points towards each rank: six numbers per class.
+const CHARACTER_CLASS_POINTS_OFFSET: usize = 0x30A4;
+const CLASS_RANKS: i32 = 6;
+const CLASS_RANK_TABLE_PTR_OFFSET: usize = 0xA0_3B38;
+const CLASS_RANK_TABLE_COUNT_OFFSET: usize = 0xA0_3B40;
+const CLASS_RANK_TABLE_MAX: usize = 1024;
+const CLASS_RANK_STRIDE: usize = 20;
+
 pub(crate) const STATUS_PAGE_CHARACTER_SUBCLASS_ID_OFFSET: usize = 0x35AC;
 
 pub(crate) const STATUS_PAGE_UNIT_TITLE_ID_OFFSET: usize = 0x35C0;
@@ -1059,12 +1067,66 @@ pub(crate) unsafe fn status_page_selected_class(root: usize) -> Option<(i32, i32
     (class_id > 0).then_some((index, count, class_id, mastery))
 }
 
-pub(crate) fn status_page_class_mastery_text(mastery: i32) -> String {
-    match mastery {
+/// Where a character keeps the points of a class, counted in classes.
+pub(crate) fn class_points_place(class_id: i32) -> Option<usize> {
+    let place = match class_id / 10 {
+        group @ 101..=123 => group - 101,
+        group @ 124..=126 => group - 124 + 44,
+        group @ 201..=221 => group - 201 + 23,
+        _ => return None,
+    };
+    usize::try_from(place).ok()
+}
+
+/// How full the next rank is, never quite 100 percent.
+pub(crate) fn class_rank_percent(points: u32, needed: u32) -> Option<u32> {
+    let percent = u64::from(points)
+        .checked_mul(100)?
+        .checked_div(u64::from(needed))?;
+    u32::try_from(percent.min(99)).ok()
+}
+
+unsafe fn class_rank_progress(
+    module: usize,
+    character: usize,
+    class_id: i32,
+    mastery: i32,
+) -> Option<u32> {
+    if !(0..CLASS_RANKS).contains(&mastery) {
+        return None;
+    }
+    let rank_id = u32::try_from(class_id / 10 * 10 + mastery).ok()?;
+    let table = read_usize(module.checked_add(CLASS_RANK_TABLE_PTR_OFFSET)?)?;
+    let count = usize::try_from(read_i32(
+        module.checked_add(CLASS_RANK_TABLE_COUNT_OFFSET)?,
+    )?)
+    .ok()
+    .filter(|count| *count <= CLASS_RANK_TABLE_MAX)?;
+    let record = (0..count)
+        .filter_map(|index| table.checked_add(index * CLASS_RANK_STRIDE))
+        .find(|record| read_u32(*record) == Some(rank_id))?;
+    let needed = read_u32(record.checked_add(4)?)?;
+    let slot = class_points_place(class_id)? * CLASS_RANKS as usize + mastery as usize;
+    let points = read_u32(
+        character
+            .checked_add(CHARACTER_CLASS_POINTS_OFFSET)?
+            .checked_add(slot * size_of::<u32>())?,
+    )?;
+    class_rank_percent(points, needed)
+}
+
+pub(crate) fn status_page_class_mastery_text(mastery: i32, percent: Option<u32>) -> String {
+    let text = match mastery {
         i32::MIN..=-1 => "Mastery unavailable".to_string(),
         0 => "No mastery ranks".to_string(),
         1..=5 => format!("Mastery rank {} of 6", mastery),
         _ => "Mastered, rank 6 of 6".to_string(),
+    };
+    match percent {
+        Some(percent) if (0..CLASS_RANKS).contains(&mastery) => {
+            format!("{text}, {percent} percent towards rank {}", mastery + 1)
+        }
+        _ => text,
     }
 }
 
@@ -1097,7 +1159,8 @@ pub(crate) unsafe fn status_page_class_message(
         index.saturating_add(1),
         count
     ));
-    sections.push(status_page_class_mastery_text(mastery));
+    let percent = class_rank_progress(module, character, class_id, mastery);
+    sections.push(status_page_class_mastery_text(mastery, percent));
     if read_i16(character.checked_add(STATUS_PAGE_CHARACTER_SUBCLASS_ID_OFFSET)?)
         .filter(|subclass_id| *subclass_id > 0)
         .is_some_and(|subclass_id| i32::from(subclass_id) / 10 == class_id / 10)

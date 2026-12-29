@@ -2402,10 +2402,44 @@ fn character_status_detail_matches_the_shared_status_renderer_fields() {
 
 #[test]
 fn class_page_mastery_announces_all_six_rank_states() {
-    assert_eq!(status_page_class_mastery_text(-1), "Mastery unavailable");
-    assert_eq!(status_page_class_mastery_text(0), "No mastery ranks");
-    assert_eq!(status_page_class_mastery_text(3), "Mastery rank 3 of 6");
-    assert_eq!(status_page_class_mastery_text(6), "Mastered, rank 6 of 6");
+    let text = status_page_class_mastery_text;
+    assert_eq!(text(-1, None), "Mastery unavailable");
+    assert_eq!(text(0, None), "No mastery ranks");
+    assert_eq!(text(3, None), "Mastery rank 3 of 6");
+    assert_eq!(text(6, None), "Mastered, rank 6 of 6");
+}
+
+#[test]
+fn class_page_reads_progress_towards_the_next_rank() {
+    let text = status_page_class_mastery_text;
+    assert_eq!(
+        text(0, Some(40)),
+        "No mastery ranks, 40 percent towards rank 1"
+    );
+    assert_eq!(
+        text(3, Some(7)),
+        "Mastery rank 3 of 6, 7 percent towards rank 4"
+    );
+    assert_eq!(text(6, Some(50)), "Mastered, rank 6 of 6");
+    assert_eq!(class_rank_percent(26, 64), Some(40));
+    assert_eq!(class_rank_percent(262_143, 262_144), Some(99));
+    assert_eq!(class_rank_percent(5, 0), None);
+}
+
+#[test]
+fn every_class_with_ranks_has_its_own_place_for_points() {
+    let mut data = database_file("JobRank.dat");
+    let records = data.split_off(4);
+    let mut places = std::collections::BTreeSet::new();
+    for record in records.chunks_exact(20) {
+        let id = i32::from_le_bytes(record[..4].try_into().unwrap());
+        let needed = u32::from_le_bytes(record[4..8].try_into().unwrap());
+        if let Some(place) = class_points_place(id) {
+            assert!(needed > 0 && id % 10 < 6);
+            places.insert(place);
+        }
+    }
+    assert!(places.into_iter().eq(0..47));
 }
 
 #[test]
@@ -4775,6 +4809,16 @@ fn target_cycle_continues_after_the_current_stop_and_wraps() {
 }
 
 #[test]
+fn attack_target_follows_the_games_selection() {
+    let targets = [0, 9];
+    assert_eq!(attack_target_choice(&targets, Some(0)), Some((0, 0)));
+    assert_eq!(attack_target_choice(&targets, Some(1)), Some((1, 9)));
+    assert_eq!(attack_target_choice(&targets, Some(2)), None);
+    assert_eq!(attack_target_choice(&targets, Some(-1)), None);
+    assert_eq!(attack_target_choice(&targets, None), None);
+}
+
+#[test]
 fn attack_target_rows_scroll_only_as_far_as_needed() {
     assert_eq!(attack_target_row(2, 4, 0), (2, 0));
     assert_eq!(attack_target_row(6, 10, 0), (6, 0));
@@ -5029,6 +5073,31 @@ fn battle_command_help_maps_every_known_command_variant() {
     assert!(!battle_command_availability_is_unavailable(Some(1)));
     assert!(battle_command_availability_is_unavailable(Some(0)));
     assert_eq!(format_battle_command_selection("Attack", false), "Attack");
+    assert_eq!(
+        format_attack_command(
+            Some("Common Sword"),
+            Some("Rubber Gloves"),
+            Some("J"),
+            false
+        ),
+        "Attack with Common Sword. J switches to Rubber Gloves."
+    );
+    assert_eq!(
+        format_attack_command(Some("Common Sword"), Some("Rubber Gloves"), None, true),
+        "Attack with Common Sword. Unavailable. Sub weapon Rubber Gloves."
+    );
+    assert_eq!(
+        format_attack_command(None, None, Some("J"), false),
+        "Attack, no weapon."
+    );
+    assert_eq!(
+        format_weapon_switch(Some("Rubber Gloves"), false),
+        "Switched to Rubber Gloves."
+    );
+    assert_eq!(
+        format_weapon_switch(None, true),
+        "Switched to no weapon. Attack unavailable."
+    );
     assert_eq!(
         format_battle_command_selection("Attack", true),
         "Attack. Unavailable."

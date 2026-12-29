@@ -34,6 +34,7 @@ const ATTACK_CONTROLLER_ROW_OFFSET: usize = 0xBE38;
 const ATTACK_CONTROLLER_SCROLL_OFFSET: usize = 0xBE3C;
 const ATTACK_TARGETS_OFFSET: usize = 0x74C;
 const ATTACK_TARGET_COUNT_OFFSET: usize = 0x94C;
+const ATTACK_SELECTED_INDEX_OFFSET: usize = 0xA_FE7C;
 const ATTACK_TARGET_CAPACITY: i32 = 256;
 const ATTACK_VISIBLE_ROWS: i32 = 7;
 const SKILL_CASTING_RANGE_OFFSET: usize = 0x9018;
@@ -232,8 +233,29 @@ unsafe fn attack_targets(manager: usize) -> Vec<i32> {
         .collect()
 }
 
-unsafe fn selected_attack_target(manager: usize) -> i32 {
-    read_i32(manager + BATTLE_UI_ROOT_OFFSET + BATTLE_ACTION_TARGET_UNIT_OFFSET).unwrap_or(-1)
+/// The entry of the attack target list the game has selected, if it is one.
+pub(crate) fn attack_target_choice(targets: &[i32], selected: Option<i32>) -> Option<(usize, i32)> {
+    let index = usize::try_from(selected?).ok()?;
+    targets.get(index).map(|slot| (index, *slot))
+}
+
+unsafe fn attack_target_selection(manager: usize) -> Option<(usize, i32)> {
+    attack_target_choice(
+        &attack_targets(manager),
+        read_i32(manager + BATTLE_UI_ROOT_OFFSET + ATTACK_SELECTED_INDEX_OFFSET),
+    )
+}
+
+/// The unit slot a normal attack is aimed at, or -1.
+pub(crate) unsafe fn selected_attack_target(manager: usize) -> i32 {
+    attack_target_selection(manager).map_or(-1, |(_, slot)| slot)
+}
+
+/// "2 of 3." when a normal attack has more than one possible target.
+pub(crate) unsafe fn attack_target_position(manager: usize) -> Option<String> {
+    let count = attack_targets(manager).len();
+    let (index, _) = attack_target_selection(manager)?;
+    (count > 1).then(|| format!("{} of {}.", index + 1, count))
 }
 
 unsafe fn base_panels(

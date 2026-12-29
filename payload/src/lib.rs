@@ -1262,6 +1262,8 @@ struct BattleCommandSpeechSnapshot {
     selected: i32,
     label: &'static str,
     unavailable: bool,
+    /// ID and level of the main and sub weapon, on the Attack row only.
+    weapons: Option<[(u32, i16); 2]>,
 }
 
 #[derive(Clone, PartialEq, Eq)]

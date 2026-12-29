@@ -1,5 +1,5 @@
 //! Speaks what a character gains without the game saying so in words: weapon
-//! mastery and skill levels, and character levels won outside an attack.
+//! mastery and skill levels, aptitudes, and character levels won outside an attack.
 
 use super::*;
 
@@ -14,7 +14,10 @@ const SKILL_COUNT_OFFSET: usize = 0x2CC0;
 const SKILL_MAX: usize = 0x200;
 const MASTERY_COUNT: usize = 10;
 const MASTERY_STRIDE: usize = 8;
-const CHARACTER_READ_SIZE: usize = 0x2E10;
+/// A byte per stat for the class, and a word per stat for what was earned.
+const CLASS_APTITUDES_OFFSET: usize = 0x2DA0;
+const EARNED_APTITUDES_OFFSET: usize = 0x359C;
+const CHARACTER_READ_SIZE: usize = EARNED_APTITUDES_OFFSET + 16;
 const CHARACTER_ID: usize = 0x2E04;
 const NAME_SIZE: usize = 96;
 
@@ -39,6 +42,7 @@ const MASTERY_NAMES: [&str; MASTERY_COUNT] = [
     "Armor",
 ];
 const MASTERED_LEVEL: u8 = 101;
+const STAT_LABELS: [&str; 8] = ["HP", "SP", "ATK", "DEF", "INT", "RES", "HIT", "SPD"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Sheet {
@@ -49,6 +53,7 @@ struct Sheet {
     masteries: [Option<u8>; MASTERY_COUNT],
     /// Skill id and level.
     skills: Vec<(i32, i8)>,
+    aptitudes: [i16; 8],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +61,8 @@ enum Gain {
     Level(i16),
     Mastery(usize, u8),
     Skill(i32, i8),
+    /// How much each aptitude went up.
+    Aptitudes([i16; 8]),
 }
 
 fn i16_at(bytes: &[u8], offset: usize) -> i16 {
@@ -93,12 +100,17 @@ fn parse_sheet(bytes: &[u8]) -> Option<Sheet> {
             (i32_at(bytes, entry + 4), bytes[entry + 9] as i8)
         })
         .collect();
+    let aptitudes = std::array::from_fn(|stat| {
+        i16::from(bytes[CLASS_APTITUDES_OFFSET + stat])
+            .saturating_add(i16_at(bytes, EARNED_APTITUDES_OFFSET + stat * 2))
+    });
     Some(Sheet {
         id,
         name,
         level,
         masteries,
         skills,
+        aptitudes,
     })
 }
 
@@ -126,6 +138,11 @@ fn gains(before: &Sheet, now: &Sheet) -> Vec<Gain> {
             _ => {}
         }
     }
+    let raised: [i16; 8] =
+        std::array::from_fn(|stat| now.aptitudes[stat].saturating_sub(before.aptitudes[stat]));
+    if raised.iter().any(|raise| *raise > 0) {
+        gains.push(Gain::Aptitudes(raised));
+    }
     gains
 }
 
@@ -142,6 +159,26 @@ fn gain_text(name: &str, gain: Gain, skill_name: Option<&str>) -> Option<String>
             )
         }
         Gain::Skill(_, level) => format!("{name}: {} is now level {level}.", skill_name?),
+        Gain::Aptitudes(raised) if raised.iter().all(|raise| *raise == raised[0]) => {
+            format!("All of {name}'s aptitudes went up by {}.", raised[0])
+        }
+        Gain::Aptitudes(raised) => {
+            let part = |up: bool| {
+                STAT_LABELS
+                    .iter()
+                    .zip(raised)
+                    .filter(|(_, raise)| if up { *raise > 0 } else { *raise < 0 })
+                    .map(|(stat, raise)| format!("{stat} {}", raise.unsigned_abs()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let mut text = format!("{name}'s aptitudes went up: {}.", part(true));
+            let down = part(false);
+            if !down.is_empty() {
+                text.push_str(&format!(" Down: {down}."));
+            }
+            text
+        }
     })
 }
 
@@ -332,6 +369,7 @@ mod tests {
             level: 10,
             masteries,
             skills: vec![(1301, 1)],
+            aptitudes: [100, 90, 110, 100, 80, 85, 95, 100],
         }
     }
 
@@ -348,6 +386,10 @@ mod tests {
         bytes[SKILL_COUNT_OFFSET] = 1;
         bytes[SKILLS_OFFSET + 4..SKILLS_OFFSET + 8].copy_from_slice(&1301i32.to_le_bytes());
         bytes[SKILLS_OFFSET + 9] = 1;
+        for (stat, value) in [100, 90, 110, 100, 80, 80, 95, 100].into_iter().enumerate() {
+            bytes[CLASS_APTITUDES_OFFSET + stat] = value;
+        }
+        bytes[EARNED_APTITUDES_OFFSET + 10] = 5;
         assert_eq!(parse_sheet(&bytes), Some(sheet()));
         assert_eq!(parse_sheet(&vec![0u8; CHARACTER_READ_SIZE]), None);
     }
@@ -369,6 +411,29 @@ mod tests {
         other.name = b"Mochi".to_vec();
         other.level = 50;
         assert!(gains(&before, &other).is_empty());
+    }
+
+    #[test]
+    fn raised_aptitudes_are_read() {
+        let before = sheet();
+        let mut now = before.clone();
+        now.aptitudes[2] += 3;
+        now.aptitudes[7] += 1;
+        let gain = Gain::Aptitudes([0, 0, 3, 0, 0, 0, 0, 1]);
+        assert_eq!(gains(&before, &now), vec![gain]);
+        assert_eq!(
+            gain_text("Mochi", gain, None).as_deref(),
+            Some("Mochi's aptitudes went up: ATK 3, SPD 1.")
+        );
+        assert_eq!(
+            gain_text("Mochi", Gain::Aptitudes([5, 0, 0, 0, -2, 0, 0, 0]), None).as_deref(),
+            Some("Mochi's aptitudes went up: HP 5. Down: INT 2.")
+        );
+        assert_eq!(
+            gain_text("Mochi", Gain::Aptitudes([2; 8]), None).as_deref(),
+            Some("All of Mochi's aptitudes went up by 2.")
+        );
+        assert!(gains(&now, &before).is_empty());
     }
 
     #[test]

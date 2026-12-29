@@ -280,6 +280,10 @@ pub(crate) unsafe fn poll_geo_overview(frame: u64) {
         netherworld_effect_text(base).as_deref(),
         &marked_areas(base),
     );
+    let message = match item_world_battle_text(base) {
+        Some(item) => format!("{item} {message}"),
+        None => message,
+    };
     let spoken = speak(&message, true);
     log_line(&format!(
         "geo_overview frame={frame} from={from:?} speech={spoken} message={message:?}"

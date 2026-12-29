@@ -215,7 +215,7 @@ More of these open up as the story goes on. The most useful early ones are:
 - **Recruiter:** creates new characters. Each step is read: class, name, talent, stats, colours and the summary. F12 gives the full details of a class.
 - **Skill Shop:** spends a character's Mana on stronger skills and new Evilities. It has [its own section](#the-skill-shop).
 - **Innocent Shop:** moves Innocents, the small helpers that live inside items, from one item to another. It has [its own section](#the-innocent-shop).
-- **Item World:** lets you go inside an item and fight there to make it stronger. On each new floor you hear its number, where the Skip Gate is, and the level the item has gained so far. Standing on the Skip Gate takes you to the next floor. Between some floors you come to a rest area, where you can walk around and talk to people as in the hub. F11, F12, G and H work there too, and F1 repeats the floor, the item and who is there.
+- **Item World:** lets you go inside an item and fight there to make it stronger. On each new floor you hear its number, where the Skip Gate is, and the item's level with what it gained on this visit. When the item levels up in the middle of a floor, you hear its new level. Press G in a fight to hear the floor and the item again, before the Geo Panels. Standing on the Skip Gate takes you to the next floor. Between some floors you come to a rest area, where you can walk around and talk to people as in the hub. F11, F12, G and H work there too, and F1 repeats the floor, the item and who is there.
 - **Strategy Assembly:** where you propose changes and vote on them. It has [its own section](#the-strategy-assembly).
 
 The Cheat Shop, Squad Shop, Trophy Shop, Special Content Shop, Innocent Warehouse and Farm, and Netherworld Edit purchases are also read.
@@ -291,6 +291,10 @@ After choosing Move, each tile tells you whether you can go there: "Reachable", 
 
 ### Attacking
 
+Move to Attack in the command menu to hear which weapon the character will use. A character can also carry a sub weapon. If they do, you hear its name and the key that switches to it: **J**, unless you changed the game's keys. Press that key while you are still on Attack. You then hear "Switched to" and the weapon you attack with from now on.
+
+A normal attack only offers the targets the character can hit from where they stand. If there are several, you hear for example "1 of 3" at the end. Press **W** and **S** to go through them.
+
 When you choose a target you hear who it is, their HP, the chance to hit, and how much damage to expect. For healing skills you hear how much is healed.
 
 Press **X** to go through the enemies and **Z** to go through your own characters:
@@ -319,7 +323,7 @@ You also hear:
 - damage, healing and defeats, with who did it and which skill they used, and whether it was a critical hit;
 - attacks that miss;
 - poison damage, and ailments such as poison, sleep or paralysis when they start and end;
-- your characters' new levels, and their weapon mastery and skills going up a level;
+- your characters' new levels, their weapon mastery and skills going up a level, and aptitudes that go up;
 - where enemies move to;
 - how full the Bonus Gauge is when it changes, each Bonus you reach with its prize, and your rewards at the end. Beating enemies in style fills this gauge, and the more it fills, the more prizes you get;
 - Geo Panel effects on the tiles you visit.
@@ -345,6 +349,8 @@ The Status screen has everything about a character. Its pages are read as you mo
 - **F1** reads the stats.
 - **F2** reads resistances and aptitudes. Aptitudes show how much a character gets out of the stats on equipment.
 - **F3** reads weapon mastery.
+
+The Class page lists each class with its mastery rank and how close the character is to the next one. Fighting raises the rank of the character's class. A new rank raises aptitudes and unlocks a stronger version of the class.
 
 ## The Chara World
 

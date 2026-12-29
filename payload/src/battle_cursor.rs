@@ -12,8 +12,6 @@ pub(crate) const BATTLE_FREE_MAP_MANAGER_KIND: i32 = 0;
 
 pub(crate) const BATTLE_TARGET_STATUS_OFFSET: usize = BATTLE_CONTEXT_HELP_OFFSET + 0x100;
 
-pub(crate) const BATTLE_ACTION_TARGET_UNIT_OFFSET: usize = 0x89A60;
-
 pub(crate) const BATTLE_MAP_EXPLORE_INPUT_WINDOW_FRAMES: u64 = 16;
 
 pub(crate) const BATTLE_MAP_DIRECTION_SPEECH_TIMEOUT_FRAMES: u64 = 20;
@@ -1353,10 +1351,7 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
     }
 
     let target_slot = match manager_kind {
-        BATTLE_ACTION_TARGET_MANAGER_KIND => {
-            let ui = manager.saturating_add(BATTLE_UI_ROOT_OFFSET);
-            read_i32(ui.saturating_add(BATTLE_ACTION_TARGET_UNIT_OFFSET)).unwrap_or(-1)
-        }
+        BATTLE_ACTION_TARGET_MANAGER_KIND => selected_attack_target(manager),
         BATTLE_SKILL_TARGET_MANAGER_KIND => {
             read_i32(manager.saturating_add(BATTLE_PREVIOUS_UNIT_INDEX_OFFSET)).unwrap_or(-1)
         }
@@ -1809,6 +1804,11 @@ pub(crate) unsafe fn poll_battle_cursor_speech(frame: u64) {
                     })
                     .collect::<Vec<_>>(),
             ));
+        }
+    }
+    if manager_kind == BATTLE_ACTION_TARGET_MANAGER_KIND && (announce_tile || announce_target) {
+        if let Some(position) = attack_target_position(manager) {
+            tile_announcement = format!("{} {}", tile_announcement.trim_end(), position);
         }
     }
     let throw_chain_preview =

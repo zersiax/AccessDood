@@ -103,9 +103,17 @@ struct ItemWorldFloor {
 struct FloorSpeech {
     seen: Option<(ItemWorldFloor, u64)>,
     read: Option<ItemWorldFloor>,
+    /// Levels gained when the item's level was last read.
+    gained: Option<i32>,
 }
 
 impl FloorSpeech {
+    /// Whether the item went up since its level was last read. A new floor
+    /// reads the level itself.
+    fn item_leveled(&mut self, floor: ItemWorldFloor, gained: i32) -> bool {
+        self.read == Some(floor) && self.gained.replace(gained).is_some_and(|old| gained > old)
+    }
+
     /// What to say about the floor, once it has stopped changing.
     fn observe(&mut self, frame: u64, floor: ItemWorldFloor) -> Option<String> {
         let since = match self.seen {
@@ -134,6 +142,7 @@ impl FloorSpeech {
 static FLOOR_SPEECH: Mutex<FloorSpeech> = Mutex::new(FloorSpeech {
     seen: None,
     read: None,
+    gained: None,
 });
 
 /// Reads the floor number and where its Skip Gate is, on every new floor.
@@ -174,13 +183,22 @@ pub(crate) unsafe fn poll_item_world_floor(frame: u64) {
         number: i32::from(index) + 1,
         skip_gate: position(BattlePanel::SkipGate),
     };
+    let item = item_world_info(base);
     if let Some(mut message) = speech.observe(frame, floor) {
-        if let Some(item) = item_world_info(base).filter(|_| message.starts_with("Floor")) {
+        if let Some(item) = item.as_ref().filter(|_| message.starts_with("Floor")) {
             message = format!("{message} {}", item.text());
+            speech.gained = Some(item.gained);
         }
         let spoken = speak(&message, false);
         log_line(&format!(
             "item_world_floor frame={frame} floor={floor:?} speech={spoken} message={message:?}"
+        ));
+    } else if let Some(item) = item.filter(|item| speech.item_leveled(floor, item.gained)) {
+        let message = item.leveled_text();
+        let spoken = speak(&message, false);
+        remember_battle_results(std::slice::from_ref(&message));
+        log_line(&format!(
+            "item_world_level frame={frame} speech={spoken} message={message:?}"
         ));
     }
 }
@@ -189,23 +207,39 @@ pub(crate) unsafe fn poll_item_world_floor(frame: u64) {
 #[derive(Debug, PartialEq, Eq)]
 struct ItemWorldInfo {
     item: String,
+    /// The item's level now, with what it gained on this visit.
     level: i32,
+    gained: i32,
     floor: i32,
     route: Option<String>,
 }
 
 impl ItemWorldInfo {
     fn text(&self) -> String {
-        let mut text = format!("{}, level plus {}", self.item, self.level);
+        let mut text = format!("{}, level {}", self.item, self.level);
+        if self.gained > 0 {
+            text.push_str(&format!(", {} gained on this visit", self.gained));
+        }
         if let Some(route) = &self.route {
             text.push_str(&format!(", {route}"));
         }
         text.push('.');
         text
     }
+
+    fn leveled_text(&self) -> String {
+        format!("{} is now level {}.", self.item, self.level)
+    }
 }
 
-fn item_world_level(gained: [i32; 3], limit: i32) -> i32 {
+/// The floor and the item, for G in an Item World battle.
+pub(crate) unsafe fn item_world_battle_text(base: usize) -> Option<String> {
+    let info = item_world_info(base)?;
+    let index = read_i16(item_world_run(base)?).filter(|index| *index >= 0)?;
+    Some(format!("Floor {}. {}", i32::from(index) + 1, info.text()))
+}
+
+fn item_world_gain(gained: [i32; 3], limit: i32) -> i32 {
     gained.iter().sum::<i32>().min(limit).max(0)
 }
 
@@ -223,9 +257,11 @@ unsafe fn item_world_info(base: usize) -> Option<ItemWorldInfo> {
     for (levels, offset) in gained.iter_mut().zip(RUN_LEVELS_OFFSETS) {
         *levels = read_i32(run + offset)?;
     }
+    let gained = item_world_gain(gained, read_i32(run + RUN_MAX_LEVEL_OFFSET)?);
     Some(ItemWorldInfo {
         item: normalize_dialogue_message(&item_instance_display_name(base, item)?),
-        level: item_world_level(gained, read_i32(run + RUN_MAX_LEVEL_OFFSET)?),
+        level: i32::from(read_i16(item + ITEM_INSTANCE_LEVEL_OFFSET)?) + gained,
+        gained,
         floor: read_i32(run + RUN_FLOOR_OFFSET)? + 1,
         route: read_i32(run + RUN_ROUTE_OFFSET)
             .filter(|route| (0..ROUTE_COUNT).contains(route))
@@ -345,18 +381,44 @@ mod tests {
     fn the_rest_area_reads_the_info_box_and_who_is_there() {
         let info = ItemWorldInfo {
             item: "Gate Key".to_string(),
-            level: item_world_level([2, 2, 0], 11),
+            level: 7,
+            gained: item_world_gain([2, 2, 0], 11),
             floor: 3,
             route: Some("Normal Route".to_string()),
         };
         let people = ["Mil, Guide".to_string(), "Tamago, Fortune Egg".to_string()];
         assert_eq!(
             rest_area_text(Some(&info), &people),
-            "Rest area between floors. Floor 3. Gate Key, level plus 4, Normal Route. \
+            "Rest area between floors. Floor 3. Gate Key, level 7, 4 gained on this visit, Normal Route. \
              Here: Mil, Guide; Tamago, Fortune Egg. F11 chooses someone, G guides you there."
         );
         assert_eq!(rest_area_text(None, &[]), "Rest area between floors.");
-        assert_eq!(item_world_level([9, 5, 0], 11), 11);
-        assert_eq!(item_world_level([-3, 0, 0], 11), 0);
+        assert_eq!(item_world_gain([9, 5, 0], 11), 11);
+        assert_eq!(item_world_gain([-3, 0, 0], 11), 0);
+        assert_eq!(info.leveled_text(), "Gate Key is now level 7.");
+        let untouched = ItemWorldInfo { gained: 0, ..info };
+        assert_eq!(untouched.text(), "Gate Key, level 7, Normal Route.");
+    }
+
+    #[test]
+    fn a_new_item_level_is_read_once_and_not_twice_on_a_new_floor() {
+        let floor = |number| ItemWorldFloor {
+            number,
+            skip_gate: None,
+        };
+        let mut speech = FloorSpeech {
+            read: Some(floor(1)),
+            gained: Some(0),
+            ..FloorSpeech::default()
+        };
+        assert!(!speech.item_leveled(floor(1), 0));
+        assert!(speech.item_leveled(floor(1), 3));
+        assert!(!speech.item_leveled(floor(1), 3));
+        // The next floor's own message has the level.
+        assert!(!speech.item_leveled(floor(2), 4));
+        assert_eq!(speech.gained, Some(3));
+        // The first look at a visit already under way is no news.
+        speech.gained = None;
+        assert!(!speech.item_leveled(floor(1), 5));
     }
 }

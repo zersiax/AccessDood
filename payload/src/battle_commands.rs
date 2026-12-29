@@ -88,6 +88,8 @@ pub(crate) const BATTLE_SKILL_TARGET_CONTROLLER_READ_SIZE: usize = 0x27820;
 
 pub(crate) type BattleSkillCostFn = unsafe extern "system" fn(usize, usize, usize, u32, i32) -> u64;
 
+const SWITCH_WEAPON_BINDING_OFFSET: usize = 0x128;
+
 pub(crate) static BATTLE_COMMAND_SPEECH_LAST: OnceLock<Mutex<Option<BattleCommandSpeechSnapshot>>> =
     OnceLock::new();
 
@@ -238,6 +240,67 @@ pub(crate) fn reset_battle_command_speech() {
     }
 }
 
+/// The Attack row: what the character attacks with, and the key that swaps in
+/// the sub weapon if there is one.
+pub(crate) fn format_attack_command(
+    main: Option<&str>,
+    sub: Option<&str>,
+    key: Option<&str>,
+    unavailable: bool,
+) -> String {
+    let mut message = match main {
+        Some(main) => format!("Attack with {main}."),
+        None => "Attack, no weapon.".to_string(),
+    };
+    if unavailable {
+        message.push_str(" Unavailable.");
+    }
+    match (sub, key) {
+        (Some(sub), Some(key)) => message.push_str(&format!(" {key} switches to {sub}.")),
+        (Some(sub), None) => message.push_str(&format!(" Sub weapon {sub}.")),
+        (None, _) => {}
+    }
+    message
+}
+
+pub(crate) fn format_weapon_switch(main: Option<&str>, unavailable: bool) -> String {
+    format!(
+        "Switched to {}.{}",
+        main.unwrap_or("no weapon"),
+        if unavailable {
+            " Attack unavailable."
+        } else {
+            ""
+        }
+    )
+}
+
+/// The active character's main and sub weapon records.
+unsafe fn active_unit_weapons(base: usize, manager: usize) -> Option<[usize; 2]> {
+    let slot = read_i32(manager.checked_add(BATTLE_ACTIVE_UNIT_INDEX_OFFSET)?)
+        .and_then(|slot| usize::try_from(slot).ok())
+        .filter(|slot| *slot < HUB_ACTOR_POOL_COUNT)?;
+    let actor = base + HUB_ACTOR_POOL_OFFSET + slot * HUB_ACTOR_STRIDE;
+    let character =
+        read_usize(actor + HUB_ACTOR_CHARACTER_PTR_OFFSET).filter(|value| *value >= 0x10000)?;
+    let main = character + CHARACTER_EQUIPMENT_BASE_OFFSET;
+    Some([main, main + ITEM_INSTANCE_RECORD_SIZE])
+}
+
+unsafe fn weapon_identity(record: usize) -> Option<(u32, i16)> {
+    Some((
+        read_u32(record.checked_add(ITEM_INSTANCE_ID_OFFSET)?)?,
+        read_i16(record.checked_add(ITEM_INSTANCE_LEVEL_OFFSET)?)?,
+    ))
+}
+
+unsafe fn weapon_switch_key(base: usize) -> Option<&'static str> {
+    read_usize(base + KEY_BINDINGS_PTR_OFFSET)
+        .filter(|bindings| *bindings >= 0x10000)
+        .and_then(|bindings| read_usize(bindings + SWITCH_WEAPON_BINDING_OFFSET))
+        .and_then(key_code_name)
+}
+
 pub(crate) unsafe fn poll_battle_command_speech(frame: u64) {
     let Ok(base) = module_base() else {
         reset_battle_command_speech();
@@ -271,12 +334,19 @@ pub(crate) unsafe fn poll_battle_command_speech(frame: u64) {
         ui.saturating_add(BATTLE_COMMAND_AVAILABILITY_OFFSET)
             .saturating_add(selected as usize),
     ));
+    let records = (label == "Attack")
+        .then(|| active_unit_weapons(base, manager))
+        .flatten();
+    let weapons =
+        records.and_then(|[main, sub]| Some([weapon_identity(main)?, weapon_identity(sub)?]));
     let snapshot = BattleCommandSpeechSnapshot {
         manager,
         selected,
         label,
         unavailable,
+        weapons,
     };
+    let mut switched = false;
     let should_speak = {
         let Ok(mut last) = BATTLE_COMMAND_SPEECH_LAST
             .get_or_init(|| Mutex::new(None))
@@ -287,6 +357,13 @@ pub(crate) unsafe fn poll_battle_command_speech(frame: u64) {
         if last.as_ref() == Some(&snapshot) {
             false
         } else {
+            switched = last.as_ref().is_some_and(|last| {
+                last.manager == manager
+                    && last.selected == selected
+                    && last.weapons.is_some()
+                    && weapons.is_some()
+                    && last.weapons != weapons
+            });
             *last = Some(snapshot);
             true
         }
@@ -295,7 +372,29 @@ pub(crate) unsafe fn poll_battle_command_speech(frame: u64) {
         return;
     }
 
-    let message = format_battle_command_selection(label, unavailable);
+    let message = match records.zip(weapons) {
+        Some((records, weapons)) => {
+            let name = |index: usize| {
+                (weapons[index].0 != 0).then(|| {
+                    item_instance_menu_label(base, records[index], false)
+                        .map(|(name, _)| name)
+                        .unwrap_or_else(|| "unknown weapon".to_string())
+                })
+            };
+            let main = name(0);
+            if switched {
+                format_weapon_switch(main.as_deref(), unavailable)
+            } else {
+                format_attack_command(
+                    main.as_deref(),
+                    name(1).as_deref(),
+                    weapon_switch_key(base),
+                    unavailable,
+                )
+            }
+        }
+        None => format_battle_command_selection(label, unavailable),
+    };
     let spoken = speak(&message, true);
     log_line(&format!(
         "battle_command_speak frame={} manager=0x{:X} selected={} kind={} unavailable={} help={:?} speech={} message={:?}",
