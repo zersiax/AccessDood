@@ -54,6 +54,7 @@ mod opened_lists;
 mod quest;
 mod record_rows;
 mod recruiter;
+mod reincarnation;
 mod screen_text;
 mod session_log;
 mod settings;
@@ -106,6 +107,7 @@ use opened_lists::*;
 use quest::*;
 use record_rows::*;
 use recruiter::*;
+use reincarnation::*;
 use screen_text::*;
 use shop_details::*;
 use specialty_shops::*;
@@ -349,7 +351,7 @@ const RECRUITER_CAPABILITY_LIST_OFFSET: usize = 0x155A8;
 const RECRUITER_BONUS_LIST_OFFSET: usize = 0x178A0;
 const RECRUITER_OPTIONAL_PAGE4_LIST_OFFSET: usize = 0x19B98;
 const RECRUITER_OPTIONAL_PAGE5_LIST_OFFSET: usize = 0x1BE90;
-const RECRUITER_COLOR_LIST_OFFSET: usize = 0x1E188;
+const RECRUITER_COLOR_LIST_OFFSET: usize = 0x2_4570;
 const RECRUITER_LIST_SELECTED_MIRROR_OFFSET: usize = 0x8C;
 const RECRUITER_BONUS_ALLOCATION_OFFSET: usize = 0x2DF28;
 const RECRUITER_BONUS_ALLOCATION_STRIDE: usize = 0x258;
@@ -358,7 +360,7 @@ const RECRUITER_MAX_LEVEL_OFFSET: usize = 0x2F654;
 const RECRUITER_CONFIRM_YES_OFFSET: usize = 0x2F658;
 const RECRUITER_CLASS_ID_OFFSET: usize = 0x2F65C;
 const RECRUITER_CAPABILITY_OFFSET: usize = 0x2F660;
-const RECRUITER_COLOR_OFFSET: usize = 0x2F668;
+const RECRUITER_COLOR_OFFSET: usize = 0x2F664;
 const RECRUITER_LEVEL_OFFSET: usize = 0x2F6A8;
 const MAX_CHARACTER_RESOURCE: i64 = 9_999_999_999_999_999;
 const CURRENT_MANA_WIDE_ROW_MAX_AGE_FRAMES: u64 = 8;
@@ -1218,6 +1220,7 @@ enum ContextDetailProvider {
     InnocentShop,
     SkillShop,
     StrategyAssembly,
+    AssemblyClass,
     CheatShop,
     SquadShop,
     Interrogation,

@@ -34,7 +34,7 @@ pub(crate) const SQUAD_SHOP_UI_SNAPSHOT_SIZE: usize = 0x2_5808;
 
 pub(crate) const FACILITY_INNER_UI_SNAPSHOT_CHUNK_SIZE: usize = 0x1000;
 
-pub(crate) const RECRUITER_PERSONALITY_OFFSET: usize = 0x2F664;
+pub(crate) const RECRUITER_PERSONALITY_OFFSET: usize = 0x2F668;
 
 pub(crate) const RECRUITER_ELEMENT_OFFSET: usize = 0x2F670;
 
@@ -1612,6 +1612,7 @@ pub(crate) fn context_detail_provider_name(provider: ContextDetailProvider) -> &
         ContextDetailProvider::InnocentShop => "innocent_shop",
         ContextDetailProvider::SkillShop => "skill_shop",
         ContextDetailProvider::StrategyAssembly => "strategy_assembly",
+        ContextDetailProvider::AssemblyClass => "assembly_class",
         ContextDetailProvider::CheatShop => "cheat_shop",
         ContextDetailProvider::SquadShop => "squad_shop",
         ContextDetailProvider::Interrogation => "interrogation",

@@ -292,6 +292,14 @@ pub(crate) fn recruiter_class_detail_message_for_id(class_id: i32) -> Option<Str
     ))
 }
 
+/// Class details for an id of the game's character table.
+pub(crate) unsafe fn class_detail_message(module: usize, character_id: i32) -> Option<String> {
+    let record = character_master_record(module, character_id)?;
+    let table = read_usize(module.checked_add(CHARACTER_MASTER_TABLE_PTR_OFFSET)?)?;
+    let place = record.checked_sub(table)? / CHARACTER_MASTER_RECORD_STRIDE;
+    recruiter_class_detail_message_for_id(i32::try_from(place).ok()?)
+}
+
 pub(crate) fn recruiter_packed_class_id(packed: i32) -> i32 {
     i32::from((packed as u32 & 0xFFFF) as u16)
 }
@@ -331,6 +339,22 @@ pub(crate) unsafe fn recruiter_list_label(
         .checked_add(MENU_ENTRY_BASE_OFFSET)?
         .checked_add(selected.checked_mul(MENU_ENTRY_STRIDE)?)?;
     read_c_string(address, 96).filter(|label| !label.is_empty())
+}
+
+/// The chosen color, named as in the game's own list.
+pub(crate) unsafe fn recruiter_color_choice(root: usize) -> Option<(i32, String)> {
+    if let Some((_, selected)) = recruiter_list_selection(root, RECRUITER_COLOR_LIST_OFFSET, 16) {
+        if let Some(label) = recruiter_list_label(root, RECRUITER_COLOR_LIST_OFFSET, selected) {
+            return Some((selected, label));
+        }
+    }
+    let color = read_i32(root.checked_add(RECRUITER_COLOR_OFFSET)?)
+        .filter(|color| (0..4).contains(color))
+        .or_else(|| {
+            read_i32(root.checked_add(RECRUITER_CLASS_PACKED_ID_OFFSET)?)
+                .and_then(recruiter_packed_color_selection)
+        })?;
+    Some((color, recruiter_color_label(color)?.to_string()))
 }
 
 pub(crate) unsafe fn recruiter_optional_page_choice(
@@ -621,13 +645,7 @@ pub(crate) unsafe fn recruiter_summary_message(root: usize) -> Option<String> {
         fields.push(format!("Element, {}", label));
     }
 
-    let color = read_i32(root.checked_add(RECRUITER_COLOR_OFFSET)?)
-        .filter(|selected| (0..4).contains(selected))
-        .or_else(|| {
-            recruiter_list_selection(root, RECRUITER_COLOR_LIST_OFFSET, 4)
-                .map(|(_, selected)| selected)
-        });
-    if let Some(label) = color.and_then(recruiter_color_label) {
+    if let Some((_, label)) = recruiter_color_choice(root) {
         fields.push(format!("Color, {}", label));
     }
     let allocations = (0..8)
@@ -792,19 +810,7 @@ pub(crate) unsafe fn build_recruiter_speech_snapshot(
             (selected, format!("Personality, {}.", label?))
         }
         6 => {
-            let selected = read_i32(root.checked_add(RECRUITER_COLOR_OFFSET)?)
-                .filter(|selected| (0..4).contains(selected))
-                .or_else(|| {
-                    recruiter_list_selection(root, RECRUITER_COLOR_LIST_OFFSET, 4)
-                        .map(|(_, selected)| selected)
-                })
-                .or_else(|| {
-                    read_i32(root.checked_add(RECRUITER_CLASS_PACKED_ID_OFFSET)?)
-                        .and_then(recruiter_packed_color_selection)
-                })?;
-            let label = recruiter_color_label(selected)
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("Color {}", selected + 1));
+            let (selected, label) = recruiter_color_choice(root)?;
             (selected, format!("Color, {}.", label))
         }
         7 => (-1, recruiter_summary_message(root)?),

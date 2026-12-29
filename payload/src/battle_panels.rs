@@ -7,6 +7,10 @@ const TILE_WORLD_SIZE: f32 = 12.0;
 const ITEM_WORLD_FLAGS_OFFSET: usize = 0x4FC_D261;
 const ITEM_WORLD_RUN_PTR_OFFSET: usize = 0x7B5_6348;
 const ITEM_WORLD_REST_SCENE: u8 = 2;
+/// The current stage: a pointer to a record that starts with the stage number.
+const CURRENT_STAGE_PTR_OFFSET: usize = 0xA7_26E8;
+const REST_STAGES: std::ops::RangeInclusive<i32> = 40_000..=41_000;
+const INNOCENT_TOWN_STAGE: i32 = 41_000;
 const RUN_FLOOR_OFFSET: usize = 0x04;
 const RUN_ITEM_PTR_OFFSET: usize = 0x10;
 /// Levels gained in three ways, which the game adds up and limits.
@@ -269,11 +273,35 @@ unsafe fn item_world_info(base: usize) -> Option<ItemWorldInfo> {
     })
 }
 
-/// The rooms between floors, where the player walks around as in the hub.
+/// Whether the player walks around here as in the hub. The Innocent Town does
+/// not count as part of a visit, so the stage decides as well.
+pub(crate) fn is_rest_scene(scene: u8, visiting_item: bool, stage: Option<i32>) -> bool {
+    scene == ITEM_WORLD_REST_SCENE
+        && (visiting_item || stage.is_some_and(|stage| REST_STAGES.contains(&stage)))
+}
+
+unsafe fn current_stage(base: usize) -> Option<i32> {
+    let holder = read_usize(base + CURRENT_STAGE_PTR_OFFSET).filter(|at| *at >= 0x10000)?;
+    let record = read_usize(holder).filter(|at| *at >= 0x10000)?;
+    read_i32(record)
+}
+
+/// The Innocent Town and the rooms between floors of the Item World.
 pub(crate) unsafe fn in_item_world_rest_area(base: usize) -> bool {
-    read_u8(base + GAME_SCENE_KIND_GLOBAL_OFFSET) == Some(ITEM_WORLD_REST_SCENE)
-        && item_world_run(base).is_some()
-        && active_battle_manager(base).is_none()
+    read_u8(base + GAME_SCENE_KIND_GLOBAL_OFFSET).is_some_and(|scene| {
+        is_rest_scene(scene, item_world_run(base).is_some(), current_stage(base))
+    }) && active_battle_manager(base).is_none()
+}
+
+/// What decides whether a place counts as a rest area, for the log.
+pub(crate) unsafe fn rest_area_diagnostics(base: usize) -> String {
+    format!(
+        "scene={:?} stage={:?} item_world={} battle={:?}",
+        read_u8(base + GAME_SCENE_KIND_GLOBAL_OFFSET),
+        current_stage(base),
+        item_world_run(base).is_some(),
+        active_battle_manager(base).map(|(_, kind)| kind)
+    )
 }
 
 /// Someone to talk to there, with what they are.
@@ -293,10 +321,17 @@ pub(crate) unsafe fn rest_area_person_name(actor: usize) -> Option<String> {
     }
 }
 
-fn rest_area_text(info: Option<&ItemWorldInfo>, people: &[String]) -> String {
-    let mut parts = vec!["Rest area between floors.".to_string()];
-    if let Some(info) = info {
-        parts.push(format!("Floor {}. {}", info.floor, info.text()));
+fn rest_area_text(in_town: bool, info: Option<&ItemWorldInfo>, people: &[String]) -> String {
+    let mut parts = vec![if in_town {
+        "Innocent Town."
+    } else {
+        "Rest area between floors."
+    }
+    .to_string()];
+    match info {
+        Some(info) if in_town => parts.push(info.text()),
+        Some(info) => parts.push(format!("Floor {}. {}", info.floor, info.text())),
+        None => {}
     }
     if !people.is_empty() {
         parts.push(format!("Here: {}.", people.join("; ")));
@@ -332,7 +367,8 @@ pub(crate) unsafe fn poll_item_world_rest_area(frame: u64) {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let message = rest_area_text(item_world_info(base).as_ref(), &people);
+    let in_town = current_stage(base) == Some(INNOCENT_TOWN_STAGE);
+    let message = rest_area_text(in_town, item_world_info(base).as_ref(), &people);
     let spoken = speak(&message, !first);
     log_line(&format!(
         "item_world_rest_area frame={frame} first={first} speech={spoken} message={message:?}"
@@ -388,11 +424,27 @@ mod tests {
         };
         let people = ["Mil, Guide".to_string(), "Tamago, Fortune Egg".to_string()];
         assert_eq!(
-            rest_area_text(Some(&info), &people),
+            rest_area_text(false, Some(&info), &people),
             "Rest area between floors. Floor 3. Gate Key, level 7, 4 gained on this visit, Normal Route. \
              Here: Mil, Guide; Tamago, Fortune Egg. F11 chooses someone, G guides you there."
         );
-        assert_eq!(rest_area_text(None, &[]), "Rest area between floors.");
+        assert_eq!(
+            rest_area_text(false, None, &[]),
+            "Rest area between floors."
+        );
+        assert_eq!(
+            rest_area_text(true, Some(&info), &people[..1]),
+            "Innocent Town. Gate Key, level 7, 4 gained on this visit, Normal Route. \
+             Here: Mil, Guide. F11 chooses someone, G guides you there."
+        );
+        assert!(is_rest_scene(2, true, None));
+        assert!(is_rest_scene(2, false, Some(INNOCENT_TOWN_STAGE)));
+        assert!(is_rest_scene(2, false, Some(40_152)));
+        assert!(!is_rest_scene(2, false, None));
+        // The hub, a battle, an Item World floor and the Strategy Assembly.
+        for (scene, stage) in [(0, 30_001), (1, 101), (3, 90_001), (4, 21_001)] {
+            assert!(!is_rest_scene(scene, true, Some(stage)));
+        }
         assert_eq!(item_world_gain([9, 5, 0], 11), 11);
         assert_eq!(item_world_gain([-3, 0, 0], 11), 0);
         assert_eq!(info.leveled_text(), "Gate Key is now level 7.");

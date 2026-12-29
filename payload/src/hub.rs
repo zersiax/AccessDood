@@ -87,11 +87,12 @@ pub(crate) fn cycled_hub_interactable_index(
         return preferred_hub_interactable_index(candidates);
     }
 
+    // Chests and passers-by can share everything but their slot.
     let current = previous.and_then(|previous| {
         candidates.iter().position(|candidate| {
             candidate.event_id == previous.event_id
                 && candidate.character_id == previous.character_id
-                && (!candidate.is_treasure_chest() || candidate.slot == previous.slot)
+                && (candidate.destination().is_some() || candidate.slot == previous.slot)
         })
     });
     current
@@ -109,7 +110,47 @@ pub(crate) fn is_treasure_chest(event_id: i32, character_id: i32) -> bool {
     event_id == 0 && (5000..5010).contains(&character_id)
 }
 
+/// Things in the hub that can be looked at. The game gives them no names.
+pub(crate) fn hub_object_name(event_id: i32) -> Option<&'static str> {
+    Some(match event_id {
+        7_000_000 => "Killia's portrait",
+        7_000_050 => "Dusty corner",
+        7_000_100 => "Request board",
+        7_000_150 => "Smelly corner",
+        7_000_200 => "Colorful medicine",
+        7_000_250 => "Something like Red Magnus",
+        7_000_300 => "Heap of scraps",
+        7_000_350 => "Cooking pot",
+        7_000_400 => "Nether Research Ship Ranger",
+        7_000_450 => "Nether Research Ship Endurance",
+        7_000_500 => "Nether Research Ship Lazarus",
+        _ => return None,
+    })
+}
+
+/// The event of everyone who stands around in the hub without a role there.
+pub(crate) const PASSER_BY_EVENT_ID: i32 = 3_200_000;
+const ACTOR_NOT_TOUCHABLE_OFFSET: usize = 0x11F1;
+
 impl HubInteractableActor {
+    pub(crate) fn is_object(&self) -> bool {
+        hub_object_name(self.event_id).is_some()
+    }
+
+    /// Shops and residents in the game's order, then other people, then
+    /// objects, then chests.
+    fn list_position(&self) -> (u8, usize, usize) {
+        if self.is_treasure_chest() {
+            (3, 0, self.slot)
+        } else if self.is_object() {
+            (2, self.event_id as usize, self.slot)
+        } else if let Some(destination) = self.destination() {
+            (0, destination.row_index, self.slot)
+        } else {
+            (1, 0, self.slot)
+        }
+    }
+
     pub(crate) fn is_treasure_chest(&self) -> bool {
         is_treasure_chest(self.event_id, self.character_id)
     }
@@ -118,7 +159,7 @@ impl HubInteractableActor {
         town_destination_catalog().get(self.destination_index)
     }
 
-    fn accessible_name(&self) -> &str {
+    pub(crate) fn accessible_name(&self) -> &str {
         match (&self.name, self.destination()) {
             (Some(name), _) => name,
             (None, Some(destination)) => hub_destination_accessible_name(destination),
@@ -128,7 +169,7 @@ impl HubInteractableActor {
 
     fn catalog_name(&self) -> &'static str {
         self.destination()
-            .map_or("<chest>", |destination| destination.name_en.as_str())
+            .map_or("<none>", |destination| destination.name_en.as_str())
     }
 }
 
@@ -230,8 +271,14 @@ pub(crate) unsafe fn log_unmapped_hub_actor_inventory(frame: u64, pool: usize) {
         ));
     }
     log_line(&format!(
-        "room_actor_probe_complete frame={} pool=0x{:X} logged={} limit={}",
-        frame, pool, logged, HUB_ROOM_ACTOR_DIAGNOSTIC_LIMIT
+        "room_actor_probe_complete frame={} pool=0x{:X} logged={} limit={} {}",
+        frame,
+        pool,
+        logged,
+        HUB_ROOM_ACTOR_DIAGNOSTIC_LIMIT,
+        module
+            .map(|base| rest_area_diagnostics(base))
+            .unwrap_or_default()
     ));
 }
 
@@ -307,6 +354,26 @@ pub(crate) unsafe fn collect_hub_interactable_actors(
             }
             continue;
         }
+        if in_hub {
+            let name = if event_id == PASSER_BY_EVENT_ID {
+                // The player's own character and whoever can't be spoken to.
+                let touchable = read_u8(actor + ACTOR_NOT_TOUCHABLE_OFFSET) == Some(0);
+                touchable.then(|| rest_area_person_name(actor)).flatten()
+            } else {
+                hub_object_name(event_id).map(str::to_string)
+            };
+            if name.is_some() {
+                candidates.push(HubInteractableActor {
+                    slot,
+                    address: actor,
+                    event_id,
+                    character_id,
+                    destination_index: usize::MAX,
+                    name,
+                });
+                continue;
+            }
+        }
         let Some((destination_index, destination)) =
             matching_town_destination(event_id, character_id)
         else {
@@ -326,12 +393,7 @@ pub(crate) unsafe fn collect_hub_interactable_actors(
         });
     }
 
-    candidates.sort_unstable_by_key(|candidate| {
-        town_destination_catalog()
-            .get(candidate.destination_index)
-            .map(|destination| destination.row_index)
-            .unwrap_or(usize::MAX)
-    });
+    candidates.sort_unstable_by_key(HubInteractableActor::list_position);
     Ok((pool, active_slots, candidates))
 }
 
@@ -556,7 +618,9 @@ pub(crate) unsafe fn activate_selected_hub_interactable(frame: u64) {
         name,
         candidate.catalog_name()
     ));
-    let opening = if candidate.name.is_some() {
+    let opening = if candidate.is_object() {
+        format!("Looking at {name}.")
+    } else if candidate.name.is_some() {
         format!("Talking to {name}.")
     } else {
         format!("Opening {name}.")
@@ -601,9 +665,12 @@ pub(crate) fn poll_pending_hub_activation(frame: u64) {
     let Some((started, name)) = pending.as_ref() else {
         return;
     };
-    let Some(failed) =
-        hub_activation_failed(frame.saturating_sub(*started), free_walk_is_current(frame))
-    else {
+    // The walking code keeps running behind some conversations.
+    let talking = module_base()
+        .ok()
+        .is_some_and(|base| unsafe { running_event_dialogue(base) }.is_some());
+    let still_walking = free_walk_is_current(frame) && !talking;
+    let Some(failed) = hub_activation_failed(frame.saturating_sub(*started), still_walking) else {
         return;
     };
     if failed {

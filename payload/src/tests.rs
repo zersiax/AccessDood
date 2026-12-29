@@ -7240,6 +7240,46 @@ fn hub_chests_are_recognised_and_cycled_one_by_one() {
 }
 
 #[test]
+fn hub_passers_by_and_objects_are_cycled_one_by_one() {
+    let other = |slot, event_id, character_id| HubInteractableActor {
+        slot,
+        address: slot * 0x1000,
+        event_id,
+        character_id,
+        destination_index: usize::MAX,
+        name: Some("Someone".to_string()),
+    };
+    // Two of the same class, then two objects.
+    let list = [
+        other(20, PASSER_BY_EVENT_ID, 2010),
+        other(21, PASSER_BY_EVENT_ID, 2010),
+        other(50, 7_000_000, 9000),
+        other(51, 7_000_500, 9000),
+    ];
+    for index in 0..list.len() {
+        assert_eq!(
+            cycled_hub_interactable_index(&list, Some(&list[index]), 1),
+            Some((index + 1) % list.len())
+        );
+    }
+    assert!(!list[0].is_object());
+    assert!(list[2].is_object() && list[3].is_object());
+    assert_eq!(hub_object_name(7_000_101), None);
+    assert_eq!(hub_object_name(2_002_000), None);
+}
+
+#[test]
+fn hub_objects_match_the_games_own_table() {
+    let table = game_text::database_file("TownEtcCenter.dat");
+    let events = table[4..]
+        .chunks_exact(0x34)
+        .map(|row| i32::from_le_bytes(row[0x10..0x14].try_into().unwrap()))
+        .collect::<Vec<_>>();
+    assert_eq!(events.len(), 13);
+    assert!(events.iter().all(|event| hub_object_name(*event).is_some()));
+}
+
+#[test]
 fn shop_prompt_reads_amount_total_and_missing_funds() {
     let buy = |amount, total| ShopPrompt::Buy {
         item: 0x10000,
@@ -7865,4 +7905,46 @@ fn numbered_tutorial_pages_are_all_read() {
     }
     let expected: Vec<String> = pages.iter().map(|page| page.join(" ")).collect();
     assert_eq!(spoken, expected);
+}
+
+#[test]
+fn reincarnation_rows_name_rank_points_and_cost() {
+    assert_eq!(
+        format_reincarnation_class("Fighter", 0, 3, true),
+        "Fighter, rank 1 of 3. Current class."
+    );
+    assert_eq!(format_reincarnation_class("Maid", 0, 1, false), "Maid.");
+    assert_eq!(
+        format_reincarnation_capability("Average", 5, 120, Some(90), true),
+        "Average. 5 bonus points. 120 Mana of 90. Not enough Mana."
+    );
+    assert_eq!(
+        format_reincarnation_capability("Good-for-nothing", -1, 0, None, false),
+        "Good-for-nothing. 1 penalty point. 0 Mana."
+    );
+}
+
+#[test]
+fn sub_class_details_connect_the_class_to_its_rank_title() {
+    assert_eq!(
+        name_sub_class_rank(Some("Kunoichi"), "Hanakage. Base stats: HP 19.".into()),
+        "Kunoichi. Highest unlocked rank: Hanakage. Base stats: HP 19."
+    );
+    assert_eq!(
+        name_sub_class_rank(Some("Maid"), "Maid. Base stats: HP 19.".into()),
+        "Maid. Base stats: HP 19."
+    );
+    assert_eq!(
+        name_sub_class_rank(Some("Mage"), "Mage Master. HP 19.".into()),
+        "Mage. Highest unlocked rank: Mage Master. HP 19."
+    );
+    assert_eq!(name_sub_class_rank(None, "Angel.".into()), "Angel.");
+}
+
+#[test]
+fn recruiter_color_and_personality_fields_are_not_mixed_up() {
+    let editor = 0x1_09D8;
+    assert_eq!(RECRUITER_COLOR_OFFSET, editor + 0x1_EC8C);
+    assert_eq!(RECRUITER_PERSONALITY_OFFSET, editor + 0x1_EC90);
+    assert_eq!(RECRUITER_COLOR_LIST_OFFSET, editor + 0x1_3B98);
 }

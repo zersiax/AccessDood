@@ -395,6 +395,8 @@ fn steps_text(count: usize) -> String {
 struct Neighbour {
     slot: usize,
     name: Option<String>,
+    /// A spot to look at, which does not stand in the way.
+    passable: bool,
     world: (f32, f32),
     radius: f32,
 }
@@ -632,6 +634,8 @@ unsafe fn read_neighbours(module: usize) -> Vec<Neighbour> {
             Neighbour {
                 slot,
                 name: actor_name(address),
+                passable: read_i32(address + HUB_ACTOR_EVENT_ID_OFFSET)
+                    .is_some_and(|event| hub_object_name(event).is_some()),
                 world: (
                     float(record, BATTLE_ACTOR_WORLD_X_OFFSET),
                     float(record, BATTLE_ACTOR_WORLD_Y_OFFSET),
@@ -652,6 +656,9 @@ unsafe fn actor_name(actor: usize) -> Option<String> {
     }
     if event > 0 && in_item_world_rest_area(module_base().ok()?) {
         return rest_area_person_name(actor);
+    }
+    if let Some(name) = hub_object_name(event) {
+        return Some(name.to_string());
     }
     let destination = matching_town_destination(event, character)?.1;
     Some(hub_destination_accessible_name(destination).to_string())
@@ -720,6 +727,7 @@ fn obstacles(actors: &[Neighbour], walk: &HubWalk, target_slot: usize) -> HashSe
         .filter(|actor| {
             actor.slot != target_slot
                 && actor.name.is_some()
+                && !actor.passable
                 && !walk.followers.contains(&actor.slot)
         })
         .map(Neighbour::tile)
@@ -845,7 +853,7 @@ unsafe fn start_guidance(walk: &mut HubWalk, frame: u64, module: usize, player: 
     let name = destination
         .name
         .clone()
-        .unwrap_or_else(|| "Destination".to_string());
+        .unwrap_or_else(|| target.accessible_name().to_string());
     let Some((with_heights, walls_only)) = read_map(module) else {
         say(frame, "no_map", "The map is not available here.", true);
         return;
@@ -1015,7 +1023,13 @@ fn advise(
         guidance.progress_frame = frame;
     } else if in_reach {
         guidance.arrived = true;
-        return Advice::say("arrival", format!("Stop. {}. Press K.", guidance.name));
+        // Objects only answer from some sides.
+        let keys = if guidance.target.is_object() {
+            "Press K, or F12 if nothing happens."
+        } else {
+            "Press K."
+        };
+        return Advice::say("arrival", format!("Stop. {}. {keys}", guidance.name));
     }
 
     // Standing still never changes what was said for this spot.
@@ -1666,6 +1680,7 @@ mod tests {
         let destination = Neighbour {
             slot: 7,
             name: Some("Goal".to_string()),
+            passable: false,
             world: goal,
             radius: 8.0,
         };
@@ -2026,6 +2041,7 @@ mod tests {
         Neighbour {
             slot: 7,
             name: Some("Goal".to_string()),
+            passable: false,
             world: (tile.0 as f32 * TILE + 6.0, tile.1 as f32 * TILE + 6.0),
             radius: 8.0,
         }
@@ -2182,6 +2198,7 @@ mod tests {
         let actor = |slot, x| Neighbour {
             slot,
             name: Some(slot.to_string()),
+            passable: false,
             world: (x, 0.0),
             radius: 9.0,
         };
@@ -2260,6 +2277,7 @@ mod tests {
             let goal = Neighbour {
                 slot: 7,
                 name: Some("Goal".to_string()),
+                passable: false,
                 world: (366.0, 366.0),
                 radius: 8.0,
             };

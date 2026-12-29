@@ -163,7 +163,7 @@ The hub is an open area with characters and shops around it. There are four ways
 
 ### Go straight there
 
-1. Press **F11** to move through the people, shops and treasure chests in the hub. Shift+F11 goes back.
+1. Press **F11** to move through the hub: first the shops and residents, then other people standing around, then things to look at, such as a portrait or a request board, and last the treasure chests. Shift+F11 goes back.
 2. When you hear the one you want, press **F12**. The shop or conversation opens at once, without walking.
 
 This is the quickest way, and a good one to start with. Treasure chests can't be opened like this. You have to walk to those.
@@ -176,6 +176,8 @@ This is the quickest way, and a good one to start with. Treasure chests can't be
 4. The next turn is called slightly before you reach it, so you have time to react.
 5. When you hear "Jump", keep holding the direction keys and press Space.
 6. When you hear "Stop" with the name of your destination and "Press K", let go and press K.
+
+Things to look at only answer from some sides. If K does nothing there, press F12 instead.
 
 If you stop along the way, you are told once what to do from there. If you walk a little too far, you hear "Not quite there" and which key to tap. Press G again to end the guidance.
 
@@ -215,7 +217,7 @@ More of these open up as the story goes on. The most useful early ones are:
 - **Recruiter:** creates new characters. Each step is read: class, name, talent, stats, colours and the summary. F12 gives the full details of a class.
 - **Skill Shop:** spends a character's Mana on stronger skills and new Evilities. It has [its own section](#the-skill-shop).
 - **Innocent Shop:** moves Innocents, the small helpers that live inside items, from one item to another. It has [its own section](#the-innocent-shop).
-- **Item World:** lets you go inside an item and fight there to make it stronger. On each new floor you hear its number, where the Skip Gate is, and the item's level with what it gained on this visit. When the item levels up in the middle of a floor, you hear its new level. Press G in a fight to hear the floor and the item again, before the Geo Panels. Standing on the Skip Gate takes you to the next floor. Between some floors you come to a rest area, where you can walk around and talk to people as in the hub. F11, F12, G and H work there too, and F1 repeats the floor, the item and who is there.
+- **Item World:** lets you go inside an item and fight there to make it stronger. On each new floor you hear its number, where the Skip Gate is, and the item's level with what it gained on this visit. When the item levels up in the middle of a floor, you hear its new level. Press G in a fight to hear the floor and the item again, before the Geo Panels. Standing on the Skip Gate takes you to the next floor. Between some floors you come to a rest area, where you can walk around and talk to people as in the hub. Sometimes you are sent to the Innocent Town instead, which works the same way. F11, F12, G and H work in both, and F1 repeats where you are, the item and who is there.
 - **Strategy Assembly:** where you propose changes and vote on them. It has [its own section](#the-strategy-assembly).
 
 The Cheat Shop, Squad Shop, Trophy Shop, Special Content Shop, Innocent Warehouse and Farm, and Netherworld Edit purchases are also read.
@@ -368,10 +370,12 @@ The keys named are the ones for the way the camera is turned now. This part is n
 Here you propose a bill, such as better goods in the shops or stronger enemies, and a room full of senators votes on it. Every senator has an opinion. You can change it with gifts.
 
 1. Talk to the Assembly's shopkeeper in the hub and pick a character. The bill costs that character's Mana.
-2. Choose a bill. You hear its name, its cost, the Mana your character has, and a description. F12 repeats it. Some bills open another list first, such as the sub classes you can pick from.
+2. Choose a bill. You hear its name, its cost, the Mana your character has, and a description. F12 repeats it. Some bills open another list first, such as the sub classes you can pick from. There, F12 gives the full details of a class.
 3. When you enter the Assembly room, you hear the bill and how many senators lean towards yes or no. Press **F11** to go through the senators. You hear each one's name and class, how likely they are to vote yes, and what they would like to be given.
 4. Press **F12** to offer the chosen senator an item. Let go of the movement keys first. Each item in your list tells you how that senator would react. After a gift you hear the senator's new opinion.
 5. Press **I** for the menu with Begin the Vote and Exit the Assembly. After the vote you hear the result, with the votes for and against. Some senators' votes count for more than others.
+
+**Reincarnation** starts a character over at level 1, with bonus points to spend on better stats. It is a series of steps, all of them read: class and rank, name, capability with its Mana cost and bonus points, the stats to put the points in, and depending on the character an element, personality and color. In the class list, left and right change the class, up and down its rank, and F12 gives the full details of the class. At the end you hear a short summary and choose Yes or No.
 
 If the vote fails, you may be able to give up, pay, or persuade the senators by force. That last one is a battle. On the payment screen you hear the amount you are offering, your HL and the chance of approval as you change it.
 

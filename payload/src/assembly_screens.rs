@@ -9,6 +9,7 @@ const ASSEMBLY_UI_FINISHED_OFFSET: usize = 0x07B5_8DBC;
 const ASSEMBLY_UI_CHARACTER_CONTROL_OFFSET: usize = 0xA0;
 const ASSEMBLY_UI_CHARACTERS: i32 = 1;
 const ASSEMBLY_UI_BILLS: i32 = 2;
+const ASSEMBLY_UI_REINCARNATION: i32 = 5;
 const ASSEMBLY_UI_CHANGE_CHARACTER: i32 = 12;
 const ASSEMBLY_UI_SUB_CLASS: i32 = 16;
 /// A screen's lists are complete a moment after its state appears.
@@ -26,6 +27,7 @@ const SUB_CLASS_PTR_OFFSET: usize = 0x07B5_8E30;
 const SUB_CLASS_VTABLE_OFFSET: usize = 0x98_B8F0;
 const SUB_CLASS_RESULT_OFFSET: usize = 0x2760;
 const SUB_CLASS_ROW_STRIDE: usize = 0x10;
+const SUB_CLASS_ROW_CLASS_OFFSET: usize = 0x08;
 const SUB_CLASS_ROW_CURRENT_OFFSET: usize = 0x0C;
 const SUB_CLASS_NAME_OFFSET: usize = 0x20;
 const SUB_CLASS_PROMPT_STRING_ID: u32 = 0x2D09;
@@ -212,7 +214,8 @@ unsafe fn character_list_row(root: usize) -> Option<(usize, i32, i32, String)> {
     ))
 }
 
-unsafe fn sub_class_row(base: usize, first: bool) -> Option<(usize, i32, String)> {
+/// The sub class list, the selected row's place, the list's length and the row.
+unsafe fn sub_class_selection(base: usize) -> Option<(usize, i32, i32, usize)> {
     let child = assembly_object(base, SUB_CLASS_PTR_OFFSET, SUB_CLASS_VTABLE_OFFSET)?;
     if read_i32(child.checked_add(SUB_CLASS_RESULT_OFFSET)?)? == ASSEMBLY_CHILD_CLOSED {
         return None;
@@ -222,11 +225,55 @@ unsafe fn sub_class_row(base: usize, first: bool) -> Option<(usize, i32, String)
     let row = control
         .checked_add(MENU_ENTRY_BASE_OFFSET)?
         .checked_add(selected as usize * SUB_CLASS_ROW_STRIDE)?;
-    let record = read_usize(row)?;
-    if record < 0x10000 {
-        return None;
+    Some((control, selected, count, row))
+}
+
+/// F12 on a class in the sub class list or while reincarnating.
+pub(crate) unsafe fn assembly_class_context_detail(
+    module: usize,
+) -> Option<ContextDetailAnnouncement> {
+    let (_, state) = live_assembly_ui(module)?;
+    let message = match state {
+        ASSEMBLY_UI_SUB_CLASS => {
+            let (.., row) = sub_class_selection(module)?;
+            let class_id = read_i32(row.checked_add(SUB_CLASS_ROW_CLASS_OFFSET)?)?;
+            name_sub_class_rank(
+                sub_class_name(row).as_deref(),
+                class_detail_message(module, class_id)?,
+            )
+        }
+        ASSEMBLY_UI_REINCARNATION => class_detail_message(module, reincarnation_class_id(module)?)?,
+        _ => return None,
+    };
+    Some(ContextDetailAnnouncement {
+        provider: ContextDetailProvider::AssemblyClass,
+        message,
+    })
+}
+
+unsafe fn sub_class_name(row: usize) -> Option<String> {
+    let record = read_usize(row).filter(|record| *record >= 0x10000)?;
+    read_utf8_c_string(record.checked_add(SUB_CLASS_NAME_OFFSET)?, 0x100)
+}
+
+/// The list names the class, the details name the highest unlocked rank of it.
+pub(crate) fn name_sub_class_rank(class: Option<&str>, details: String) -> String {
+    match class.map(str::trim) {
+        Some(class)
+            if !class.is_empty()
+                && details
+                    .strip_prefix(class)
+                    .is_none_or(|rest| !rest.starts_with('.')) =>
+        {
+            format!("{class}. Highest unlocked rank: {details}")
+        }
+        _ => details,
     }
-    let label = read_utf8_c_string(record.checked_add(SUB_CLASS_NAME_OFFSET)?, 0x100)?;
+}
+
+unsafe fn sub_class_row(base: usize, first: bool) -> Option<(usize, i32, String)> {
+    let (control, selected, count, row) = sub_class_selection(base)?;
+    let label = sub_class_name(row)?;
     let current = read_i32(row.checked_add(SUB_CLASS_ROW_CURRENT_OFFSET)?)? == 1;
     let prompt = first
         .then(|| localized_ui_string_by_id(base, SUB_CLASS_PROMPT_STRING_ID))
@@ -335,6 +382,10 @@ pub(crate) unsafe fn poll_assembly_ui(frame: u64) -> bool {
         }
     }
     if frame.saturating_sub(ui.state_frame) < ASSEMBLY_SETTLE_FRAMES {
+        return true;
+    }
+    if ui.state == ASSEMBLY_UI_REINCARNATION {
+        OWNED_UI_CONTROL.store(poll_reincarnation(base, frame), Ordering::SeqCst);
         return true;
     }
     let first = ui.spoken.is_none();

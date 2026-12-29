@@ -1348,6 +1348,7 @@ pub(crate) unsafe fn current_context_detail(
         .or_else(|| shop_item_context_detail(module))
         .or_else(|| innocent_shop_context_detail(module))
         .or_else(|| skill_shop_context_detail(module))
+        .or_else(|| assembly_class_context_detail(module))
         .or_else(|| strategy_assembly_room_action_context_detail(module))
         .or_else(|| strategy_assembly_context_detail(module))
         .or_else(|| cheat_shop_context_detail(module))
