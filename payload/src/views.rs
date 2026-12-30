@@ -42,8 +42,13 @@ unsafe fn current_map(base: usize) -> Option<u16> {
         .filter(|number| *number != 0)
 }
 
-pub(crate) unsafe fn poll_place_look(frame: u64) {
+/// V describes the place, Shift+V switches the descriptions of skills.
+pub(crate) unsafe fn poll_look_keys(frame: u64) {
     if !function_key_pressed(VK_V) {
+        return;
+    }
+    if (GetAsyncKeyState(VK_SHIFT) as u16 & 0x8000) != 0 {
+        toggle_skill_looks(frame);
         return;
     }
     let Ok(base) = module_base() else {
@@ -74,27 +79,65 @@ pub(crate) unsafe fn poll_place_look(frame: u64) {
     ));
 }
 
-/// F12 in the list of skills during a battle.
-pub(crate) unsafe fn announce_battle_skill_look(frame: u64) -> bool {
-    let selected = BATTLE_SKILL_SPEECH_LAST
+fn skill_looks_on() -> &'static AtomicBool {
+    static ON: OnceLock<AtomicBool> = OnceLock::new();
+    ON.get_or_init(|| AtomicBool::new(settings::load_skill_descriptions(&module_dir())))
+}
+
+/// Adds the looks of a skill to its announcement, if the player wants them.
+pub(crate) unsafe fn push_skill_look(message: &mut String, record: usize) {
+    if skill_looks_on().load(Ordering::SeqCst) {
+        if let Some(look) = skill_record_look(record) {
+            push_sentence(message, &look);
+        }
+    }
+}
+
+/// The skill the player is on, in any list of skills.
+unsafe fn focused_skill(base: usize, frame: u64) -> Option<usize> {
+    let in_battle = BATTLE_SKILL_SPEECH_LAST
         .get()
         .and_then(|last| last.lock().ok())
-        .and_then(|last| {
-            last.as_ref()
-                .map(|skill| (skill.skill_record, skill.name.clone()))
-        });
-    let Some((record, name)) = selected else {
-        return false;
-    };
-    let message = match skill_record_look(record) {
-        Some(look) => format!("{name}. {look}"),
-        None => format!("There is no description of how {name} looks."),
-    };
+        .and_then(|last| last.as_ref().map(|skill| skill.skill_record));
+    if in_battle.is_some() {
+        return in_battle;
+    }
+    if let Some(root) = active_status_page_root(frame) {
+        if read_i32(root.checked_add(STATUS_PAGE_TAB_OFFSET)?)? != STATUS_PAGE_SPECIALS_TAB {
+            return None;
+        }
+        return status_page_selected_special(base, root).map(|(_, _, record)| record);
+    }
+    skill_shop_speech_last()
+        .lock()
+        .ok()?
+        .as_ref()
+        .filter(|shop| shop.kind == SkillShopListKind::StrengthenSkill)
+        .map(|shop| shop.catalog_record)
+}
+
+/// Shift+V: turns the descriptions of skills on or off.
+unsafe fn toggle_skill_looks(frame: u64) {
+    let on = !skill_looks_on().fetch_xor(true, Ordering::SeqCst);
+    let mut message = if on {
+        "Skill descriptions on."
+    } else {
+        "Skill descriptions off."
+    }
+    .to_string();
+    if let Some(record) = module_base()
+        .ok()
+        .and_then(|base| focused_skill(base, frame))
+    {
+        push_skill_look(&mut message, record);
+    }
     let spoken = speak(&message, true);
     log_line(&format!(
-        "F12 skill look frame={frame} speech={spoken} message={message:?}"
+        "skill_looks_toggle frame={frame} on={on} speech={spoken} message={message:?}"
     ));
-    true
+    if let Err(error) = settings::save_skill_descriptions(&module_dir(), on) {
+        log_line(&format!("ERROR: settings were not saved: {error}"));
+    }
 }
 
 #[cfg(test)]

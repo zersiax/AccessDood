@@ -892,6 +892,7 @@ pub(crate) unsafe fn poll_battle_skill_speech(frame: u64) {
         message.push(' ');
         message.push_str(&note);
     }
+    push_skill_look(&mut message, skill_record);
     let spoken = speak(&message, true);
     log_line(&format!(
         "battle_skill_speak frame={} manager=0x{:X} controller=0x{:X} active_unit={} selected={} count={} skill_record=0x{:X} skill_id={} variant={} unavailable={} cost={} current_sp={} name={:?} help={:?} speech={} message={:?}",

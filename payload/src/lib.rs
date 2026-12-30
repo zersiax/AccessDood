@@ -381,6 +381,7 @@ const SETTINGS_UPDATE_PATCH_LEN: usize = 17;
 const MAIN_MENU_STATE_DISPATCH_PATCH_LEN: usize = 14;
 const STATUS_PAGE_CHARACTER_POINTER_OFFSET: usize = 0x90;
 const STATUS_PAGE_TAB_OFFSET: usize = 0x1A0A8;
+const STATUS_PAGE_SPECIALS_TAB: i32 = 2;
 const STATUS_PAGE_SPECIAL_TABLE_PTR_OFFSET: usize = 0xA0_3868;
 const STATUS_PAGE_SPECIAL_TABLE_COUNT_OFFSET: usize = 0xA0_3870;
 const STATUS_PAGE_SPECIAL_RECORD_STRIDE: usize = 0x474;
@@ -2796,7 +2797,7 @@ unsafe extern "system" fn hooked_present(
     poll_status_page_detail_hotkeys(frame);
     poll_battle_result_hotkey(frame);
     poll_geo_overview(frame);
-    poll_place_look(frame);
+    poll_look_keys(frame);
     poll_growth(frame);
     poll_evility_management_speech(frame);
     poll_equipment_speech(frame);
@@ -2900,10 +2901,6 @@ unsafe extern "system" fn hooked_present(
             } else {
                 "Status screen active. Its focused page is spoken automatically."
             };
-            let special = module_base()
-                .ok()
-                .and_then(|module| status_page_special_look(module, root));
-            let message = special.as_deref().unwrap_or(message);
             let spoken = speak(message, true);
             log_line(&format!(
                 "F12 suppressed by detailed status screen frame={} speech={}",
@@ -2941,7 +2938,6 @@ unsafe extern "system" fn hooked_present(
                 "F12 suppressed by Characters screen frame={} speech={}",
                 frame, spoken
             ));
-        } else if announce_battle_skill_look(frame) {
         } else if module_base()
             .ok()
             .is_some_and(|module| battle_item_list_is_active(module))

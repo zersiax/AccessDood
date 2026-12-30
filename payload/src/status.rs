@@ -965,19 +965,6 @@ pub(crate) unsafe fn status_page_selected_special(
     Some((index, count, record))
 }
 
-/// What the focused skill on the Specials page looks like, for F12.
-pub(crate) unsafe fn status_page_special_look(module: usize, root: usize) -> Option<String> {
-    if read_i32(root.checked_add(STATUS_PAGE_TAB_OFFSET)?)? != 2 {
-        return None;
-    }
-    let (_, _, record) = status_page_selected_special(module, root)?;
-    let name = battle_skill_name(module, record)?;
-    Some(match skill_record_look(record) {
-        Some(look) => format!("{name}. {look}"),
-        None => format!("There is no description of how {name} looks."),
-    })
-}
-
 pub(crate) unsafe fn status_page_special_message(
     module: usize,
     root: usize,
@@ -1009,7 +996,9 @@ pub(crate) unsafe fn status_page_special_message(
     if let Some(help) = battle_skill_help(module, record) {
         sections.push(help);
     }
-    Some(status_page_sections_message(sections))
+    let mut message = status_page_sections_message(sections);
+    push_skill_look(&mut message, record);
+    Some(message)
 }
 
 pub(crate) unsafe fn status_page_squad_message(
@@ -1388,7 +1377,9 @@ pub(crate) unsafe fn status_page_message(
                 .unwrap_or_else(|| format!("{}. Status. Detailed sections unavailable.", name)),
         ),
         1 => status_page_evility_message(module, root, &name, include_context),
-        2 => status_page_special_message(module, root, &name, include_context),
+        STATUS_PAGE_SPECIALS_TAB => {
+            status_page_special_message(module, root, &name, include_context)
+        }
         3 => status_page_squad_message(module, root, character, &name, include_context),
         4 => status_page_class_message(module, root, character, &name, include_context),
         5 => status_page_unit_message(module, character, &name).or_else(|| {
