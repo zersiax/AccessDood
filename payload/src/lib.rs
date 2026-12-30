@@ -47,6 +47,7 @@ mod hub_walk;
 mod input;
 mod interrogation;
 mod items;
+mod looks;
 mod main_menu;
 mod memory;
 mod menu_registry;
@@ -67,6 +68,8 @@ mod story_pictures;
 mod strategy_assembly;
 mod strings;
 mod text_hooks;
+mod views;
+mod views_text;
 
 use assembly_screens::*;
 use battle_attack_map::*;
@@ -100,6 +103,7 @@ use hub_walk::*;
 use input::*;
 use interrogation::*;
 use items::*;
+use looks::*;
 use main_menu::*;
 use memory::*;
 use menu_registry::*;
@@ -117,6 +121,8 @@ use story_pictures::*;
 use strategy_assembly::*;
 use strings::*;
 use text_hooks::*;
+use views::*;
+use views_text::*;
 
 use session_log::SessionLog;
 const DLL_PROCESS_ATTACH: u32 = 1;
@@ -2790,6 +2796,7 @@ unsafe extern "system" fn hooked_present(
     poll_status_page_detail_hotkeys(frame);
     poll_battle_result_hotkey(frame);
     poll_geo_overview(frame);
+    poll_place_look(frame);
     poll_growth(frame);
     poll_evility_management_speech(frame);
     poll_equipment_speech(frame);
@@ -2893,6 +2900,10 @@ unsafe extern "system" fn hooked_present(
             } else {
                 "Status screen active. Its focused page is spoken automatically."
             };
+            let special = module_base()
+                .ok()
+                .and_then(|module| status_page_special_look(module, root));
+            let message = special.as_deref().unwrap_or(message);
             let spoken = speak(message, true);
             log_line(&format!(
                 "F12 suppressed by detailed status screen frame={} speech={}",
@@ -2930,6 +2941,7 @@ unsafe extern "system" fn hooked_present(
                 "F12 suppressed by Characters screen frame={} speech={}",
                 frame, spoken
             ));
+        } else if announce_battle_skill_look(frame) {
         } else if module_base()
             .ok()
             .is_some_and(|module| battle_item_list_is_active(module))

@@ -18,6 +18,7 @@ This is an early release. Most of the game is covered, but not every screen. See
 - [Getting around the hub](#getting-around-the-hub)
 - [Shops and services in the hub](#shops-and-services-in-the-hub)
 - [Battles](#battles)
+- [What things look like](#what-things-look-like)
 - [The Attack Footprint Explorer](#the-attack-footprint-explorer)
 - [Reading a character's Status screen](#reading-a-characters-status-screen)
 - [The Chara World](#the-chara-world)
@@ -138,6 +139,7 @@ These are the game's standard keyboard controls. You can change them in the game
 - H: in the hub, list what is near you. Shift+H turns walking narration off or on.
 - I: in the Strategy Assembly room, open the voting menu. This is a game key.
 - T: read all the text on the screen.
+- V: hear what the [place you are in](#what-things-look-like) looks like.
 - Shift+T: repeat the last thing AccessDood said.
 
 The mod remembers what you chose with F6 the next time you start the game. What you switch with F10 and Shift+H goes back to normal.
@@ -331,6 +333,16 @@ You also hear:
 - Geo Panel effects on the tiles you visit.
 
 A lot can happen in a row, and pressing a key cuts off what is being read. Press **F1** to hear everything since your last Execute or End Turn again, including the enemy's turn. Press **Shift+F1** to go back one result at a time, starting with the latest.
+
+## What things look like
+
+AccessDood can describe what sighted players see. These descriptions never get in your way: you only hear them when you ask.
+
+- **Characters.** F12 on a character ends with their appearance: face, hair, clothes and colours. This works in battle, in the Recruiter for every class, on prisoners in the Interrogation Room, and in the Squad Shop. On the detailed Status screen, it comes at the end of the first page. In the Recruiter, you also hear what each colour changes when you choose one.
+- **Places.** Press **V** to hear what the map around you looks like, in the hub, in battle and in the rest areas of the Item World. When you choose a stage at the Dimension Guide, V describes that stage, so you can hear where you are going before you leave. The floors of the Item World are put together at random and have no description.
+- **Skills.** Every special skill has its own little show, and some are very long and very silly. Press F12 on a skill to hear what happens on the screen: in the list of skills during battle, on the Specials page of the Status screen, or at Strengthen Skill in the Skill Shop. There, it comes after what the skill does.
+
+The descriptions are in English, whatever language you play in.
 
 ## The Attack Footprint Explorer
 

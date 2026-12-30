@@ -297,7 +297,22 @@ pub(crate) unsafe fn class_detail_message(module: usize, character_id: i32) -> O
     let record = character_master_record(module, character_id)?;
     let table = read_usize(module.checked_add(CHARACTER_MASTER_TABLE_PTR_OFFSET)?)?;
     let place = record.checked_sub(table)? / CHARACTER_MASTER_RECORD_STRIDE;
-    recruiter_class_detail_message_for_id(i32::try_from(place).ok()?)
+    let mut message = recruiter_class_detail_message_for_id(i32::try_from(place).ok()?)?;
+    if let Some(looks) = class_record_appearance(record) {
+        push_sentence(&mut message, &looks);
+    }
+    Some(message)
+}
+
+/// Class details for a place in the game's character table.
+unsafe fn class_place_detail_message(module: usize, place: i32) -> Option<String> {
+    let mut message = recruiter_class_detail_message_for_id(place)?;
+    if let Some(looks) =
+        class_record_at(module, place).and_then(|record| class_record_appearance(record))
+    {
+        push_sentence(&mut message, &looks);
+    }
+    Some(message)
 }
 
 pub(crate) fn recruiter_packed_class_id(packed: i32) -> i32 {
@@ -724,7 +739,7 @@ pub(crate) unsafe fn recruiter_class_context_detail(
     let class_id = recruiter_current_class_id(root)?;
     Some(ContextDetailAnnouncement {
         provider: ContextDetailProvider::RecruiterClass,
-        message: recruiter_class_detail_message_for_id(class_id)?,
+        message: class_place_detail_message(module, class_id)?,
     })
 }
 
@@ -811,7 +826,14 @@ pub(crate) unsafe fn build_recruiter_speech_snapshot(
         }
         6 => {
             let (selected, label) = recruiter_color_choice(root)?;
-            (selected, format!("Color, {}.", label))
+            let mut message = format!("Color, {}.", label);
+            if let Some(looks) = recruiter_current_class_id(root)
+                .and_then(|place| class_record_at(module, place))
+                .and_then(|record| class_color_choice_look(record, selected))
+            {
+                push_sentence(&mut message, looks);
+            }
+            (selected, message)
         }
         7 => (-1, recruiter_summary_message(root)?),
         8 => {

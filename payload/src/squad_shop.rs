@@ -845,6 +845,12 @@ pub(crate) unsafe fn squad_shop_context_detail(module: usize) -> Option<ContextD
     {
         append_character_status_detail(&mut message, &detail);
     }
+    if let Some(looks) = snapshot
+        .character
+        .and_then(|character| character_appearance(character))
+    {
+        push_sentence(&mut message, &looks);
+    }
     Some(ContextDetailAnnouncement {
         provider: ContextDetailProvider::SquadShop,
         message,

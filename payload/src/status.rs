@@ -965,6 +965,19 @@ pub(crate) unsafe fn status_page_selected_special(
     Some((index, count, record))
 }
 
+/// What the focused skill on the Specials page looks like, for F12.
+pub(crate) unsafe fn status_page_special_look(module: usize, root: usize) -> Option<String> {
+    if read_i32(root.checked_add(STATUS_PAGE_TAB_OFFSET)?)? != 2 {
+        return None;
+    }
+    let (_, _, record) = status_page_selected_special(module, root)?;
+    let name = battle_skill_name(module, record)?;
+    Some(match skill_record_look(record) {
+        Some(look) => format!("{name}. {look}"),
+        None => format!("There is no description of how {name} looks."),
+    })
+}
+
 pub(crate) unsafe fn status_page_special_message(
     module: usize,
     root: usize,
@@ -1351,12 +1364,12 @@ pub(crate) unsafe fn status_page_unit_message(
     .filter(|class_name| is_useful_menu_label(class_name));
     let level = read_i16(character.checked_add(BATTLE_CHARACTER_LEVEL_OFFSET)?)
         .filter(|level| (1..=9_999).contains(level));
-    Some(status_page_unit_info_message(
-        character_name,
-        class_name.as_deref(),
-        level,
-        &detail,
-    ))
+    let mut message =
+        status_page_unit_info_message(character_name, class_name.as_deref(), level, &detail);
+    if let Some(looks) = character_appearance(character) {
+        push_sentence(&mut message, &looks);
+    }
+    Some(message)
 }
 
 pub(crate) unsafe fn status_page_message(

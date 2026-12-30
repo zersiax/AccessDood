@@ -243,10 +243,17 @@ unsafe fn step_row(base: usize, screen: usize, step: i32) -> Option<Row> {
             ))
         }
         STEP_COLOR => {
-            let (_, label) = recruiter_color_choice(root)?;
+            let (selected, label) = recruiter_color_choice(root)?;
+            let mut value = format!("{label}.");
+            if let Some(looks) = read_i32(root.checked_add(RECRUITER_CLASS_ID_OFFSET)?)
+                .and_then(|class_id| character_master_record(base, class_id))
+                .and_then(|record| class_color_choice_look(record, selected))
+            {
+                push_sentence(&mut value, looks);
+            }
             Some(Row::labelled(
                 "Color",
-                format!("{label}."),
+                value,
                 root.checked_add(RECRUITER_COLOR_LIST_OFFSET)?,
             ))
         }

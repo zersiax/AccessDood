@@ -342,6 +342,33 @@ pub(crate) unsafe extern "system" fn hooked_dimension_guide_stage_update(control
     capture_dimension_guide_controller_selection(controller, true);
 }
 
+/// The map number and name of the highlighted stage while the list is open.
+pub(crate) unsafe fn selected_dimension_guide_stage(
+    base: usize,
+    frame: u64,
+) -> Option<(u16, String)> {
+    let last = DIMENSION_GUIDE_LAST_OBSERVED_FRAME.load(Ordering::SeqCst);
+    if last == 0
+        || dimension_guide_session_is_new(frame, last)
+        || !DIMENSION_GUIDE_LAST_INNER.load(Ordering::SeqCst)
+    {
+        return None;
+    }
+    let controller = DIMENSION_GUIDE_LAST_CONTROL.load(Ordering::SeqCst);
+    let (selected, _) = dimension_guide_controller_selection(controller, true)?;
+    let (name, _) = dimension_guide_selected_label(base, controller, selected, true)?;
+    let index = read_i16(
+        controller
+            + DIMENSION_GUIDE_STAGE_INDEXES_OFFSET
+            + selected as usize * DIMENSION_GUIDE_STAGE_INDEX_STRIDE,
+    )?;
+    let map = read_i16(
+        base + DIMENSION_GUIDE_DUNGEON_CATALOG_OFFSET
+            + usize::try_from(index).ok()? * DIMENSION_GUIDE_DUNGEON_CATALOG_STRIDE,
+    )?;
+    Some((map as u16, name))
+}
+
 pub(crate) unsafe fn poll_dimension_guide_speech(frame: u64) {
     let generation = DIMENSION_GUIDE_SELECTION_GENERATION.load(Ordering::SeqCst);
     if generation == 0 || DIMENSION_GUIDE_PROCESSED_GENERATION.load(Ordering::SeqCst) == generation

@@ -1052,6 +1052,12 @@ pub(crate) unsafe fn announce_selected_battle_unit(frame: u64, snapshot: &Battle
         message.push(' ');
         message.push_str(&help);
     }
+    let looks = (!unit.geo_symbol)
+        .then(|| character_appearance(unit.character))
+        .flatten();
+    if let Some(looks) = looks {
+        push_sentence(&mut message, &looks);
+    }
     append_battle_unit_surroundings(
         &mut message,
         unit,

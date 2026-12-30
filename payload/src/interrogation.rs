@@ -573,6 +573,9 @@ pub(crate) unsafe fn interrogation_context_detail(
             if let [prisoner] = chosen_prisoners(root)?.as_slice() {
                 let detail = character_status_detail(base, *prisoner)?;
                 push_sentence(&mut message, &character_status_detail_message(&detail));
+                if let Some(looks) = character_appearance(*prisoner) {
+                    push_sentence(&mut message, &looks);
+                }
             }
         }
         _ if focus.target == 0 => message = list_message(base, state, focus, false)?,
@@ -583,6 +586,9 @@ pub(crate) unsafe fn interrogation_context_detail(
             );
             let detail = character_status_detail(base, focus.target)?;
             push_sentence(&mut message, &character_status_detail_message(&detail));
+            if let Some(looks) = character_appearance(focus.target) {
+                push_sentence(&mut message, &looks);
+            }
         }
     }
     Some(ContextDetailAnnouncement {

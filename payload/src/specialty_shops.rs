@@ -1160,6 +1160,11 @@ pub(crate) unsafe fn innocent_shop_context_detail(
 pub(crate) unsafe fn skill_shop_context_detail(module: usize) -> Option<ContextDetailAnnouncement> {
     let message = if let Some(snapshot) = build_skill_shop_speech_snapshot(module) {
         let mut message = format_skill_shop_speech(None, &snapshot, true);
+        if snapshot.kind == SkillShopListKind::StrengthenSkill {
+            if let Some(look) = skill_record_look(snapshot.catalog_record) {
+                push_sentence(&mut message, &look);
+            }
+        }
         if snapshot.evility.is_some() {
             if let Some(evilities) = character_evilities_message(module, snapshot.character) {
                 push_sentence(
