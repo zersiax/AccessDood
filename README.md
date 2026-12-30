@@ -4,7 +4,7 @@ AccessDood makes Disgaea 5 Complete, the PC version from Steam, playable with a 
 
 This page is the full manual. You don't need to know the game to follow it. A copy is installed as `README.md` in the `AccessDood` folder inside the game folder.
 
-This is an early release. Most of the game is covered, but not every screen. See [What is not covered yet](#what-is-not-covered-yet).
+Most of the game is covered, but not every screen. See [What is not covered yet](#what-is-not-covered-yet).
 
 ## Contents
 
@@ -21,18 +21,20 @@ This is an early release. Most of the game is covered, but not every screen. See
 - [What things look like](#what-things-look-like)
 - [The Attack Footprint Explorer](#the-attack-footprint-explorer)
 - [Reading a character's Status screen](#reading-a-characters-status-screen)
+- [The Item World](#the-item-world)
 - [The Chara World](#the-chara-world)
 - [The Strategy Assembly](#the-strategy-assembly)
+- [Reincarnation](#reincarnation)
 - [What is not covered yet](#what-is-not-covered-yet)
 - [When something goes wrong](#when-something-goes-wrong)
 - [Updating and uninstalling](#updating-and-uninstalling)
 - [Linux and Steam Deck](#linux-and-steam-deck)
-- [Building it yourself](#building-it-yourself)
+- [Credits and licence](#credits-and-licence)
 
 ## What you need
 
 - Disgaea 5 Complete from Steam, on Windows 10 or 11, 64-bit. Linux is experimental and has [its own section](#linux-and-steam-deck).
-- A screen reader. The mod is developed and tested with NVDA. JAWS and other screen readers are supported through the Prism speech library, but have had less testing. If no screen reader is running, a Windows voice is used.
+- A screen reader. NVDA works best. JAWS and other screen readers are supported too, but have had less testing. If no screen reader is running, a Windows voice is used.
 - A keyboard. You can play the game itself with a controller, but the mod's own commands are on the keyboard.
 
 AccessDood reads the game's text in the language you play in. The phrases it adds itself, such as "Reachable" or "Treasure chest", are in English.
@@ -121,26 +123,29 @@ These are the game's standard keyboard controls. You can change them in the game
 - I: open the battle menu, which has Execute and End Turn.
 - Z: jump to the next of your own characters.
 - X: jump to the next enemy.
-- J: hold it on one of your characters and press a direction to turn that character.
+- J: hold it on one of your characters and press a direction to turn that character. On Attack in the command menu, it switches to the character's other weapon.
 - F: show or hide the Geo Panel display.
+
+**In the Strategy Assembly room**
+
+- I: open the voting menu.
 
 ## AccessDood's keys
 
-- Z and X: in battle, go through allies or enemies, nearest first. They also work [while you choose a target](#attacking).
-- F1: in battle, repeat [what happened](#what-happens-on-the-map) since your last order. Shift+F1 goes back through it one result at a time.
+- Z and X: in battle, go through allies or enemies. These are game keys, but AccessDood sorts them nearest first and makes them work [while you choose a target](#attacking) too.
+- F1: in battle, repeat [what happened](#what-happens-on-the-map) since your last order. Shift+F1 goes back through it one result at a time. In the rest areas of the [Item World](#the-item-world), F1 repeats where you are and who is there.
 - F1, F2 and F3 on the detailed [Status screen](#reading-a-characters-status-screen): read parts of it.
 - F4: how much HL you have.
 - F5: how much Mana the current character has.
 - F6: turn reading of voiced dialogue off or on.
 - F10: in battle, switch between short and detailed tile descriptions.
 - F11: next place or person in the hub, or next unit in battle. Shift+F11 goes back.
-- F12: more about whatever is selected. In the hub, go straight to what you chose with F11.
+- F12: more about whatever is selected, including [what a character looks like](#what-things-look-like). In the hub, go straight to what you chose with F11. While you aim a special skill, open the [Attack Footprint Explorer](#the-attack-footprint-explorer).
 - G: in the hub, start or stop guided walking to what you chose with F11. In battle, hear about the [Geo Panels](#geo-panels-and-marked-tiles) on the map. In the [Chara World](#the-chara-world), hear where you are and what is ahead.
 - H: in the hub, list what is near you. Shift+H turns walking narration off or on.
-- I: in the Strategy Assembly room, open the voting menu. This is a game key.
-- T: read all the text on the screen.
-- V: hear what the [place you are in](#what-things-look-like) looks like. Shift+V turns descriptions of skills on or off.
-- Shift+T: repeat the last thing AccessDood said.
+- T: read all the text on the screen. Shift+T repeats the last thing AccessDood said.
+- V: hear what the [place you are in](#what-things-look-like), or the stage you are choosing, looks like.
+- Shift+V: turn [descriptions of skills](#what-things-look-like) in battle on or off. They are off until you turn them on.
 
 The mod remembers what you chose with F6 and Shift+V the next time you start the game. What you switch with F10 and Shift+H goes back to normal.
 
@@ -219,7 +224,7 @@ More of these open up as the story goes on. The most useful early ones are:
 - **Recruiter:** creates new characters. Each step is read: class, name, talent, stats, colours and the summary. F12 gives the full details of a class.
 - **Skill Shop:** spends a character's Mana on stronger skills and new Evilities. It has [its own section](#the-skill-shop).
 - **Innocent Shop:** moves Innocents, the small helpers that live inside items, from one item to another. It has [its own section](#the-innocent-shop).
-- **Item World:** lets you go inside an item and fight there to make it stronger. On each new floor you hear its number, where the Skip Gate is, and the item's level with what it gained on this visit. When the item levels up in the middle of a floor, you hear its new level. Press G in a fight to hear the floor and the item again, before the Geo Panels. Standing on the Skip Gate takes you to the next floor. Between some floors you come to a rest area, where you can walk around and talk to people as in the hub. Sometimes you are sent to the Innocent Town instead, which works the same way. F11, F12, G and H work in both, and F1 repeats where you are, the item and who is there.
+- **Item World:** lets you go inside an item and fight there to make it stronger. It has [its own section](#the-item-world).
 - **Strategy Assembly:** where you propose changes and vote on them. It has [its own section](#the-strategy-assembly).
 
 The Cheat Shop, Squad Shop, Trophy Shop, Special Content Shop, Innocent Warehouse and Farm, and Netherworld Edit purchases are also read.
@@ -336,9 +341,9 @@ A lot can happen in a row, and pressing a key cuts off what is being read. Press
 
 ## What things look like
 
-AccessDood can describe what sighted players see. You only hear these descriptions when you ask for them.
+AccessDood can describe what characters, places and skills look like. You only hear these descriptions when you ask for them.
 
-- **Characters.** F12 on a character ends with their appearance: face, hair, clothes and colours. This works in battle, in the Recruiter for every class, on prisoners in the Interrogation Room, and in the Squad Shop. On the detailed Status screen, it comes at the end of the first page. In the Recruiter, you also hear what each colour changes when you choose one.
+- **Characters.** F12 on a character ends with their appearance: face, hair, clothes and colours. This works in battle, in the Recruiter and Reincarnation for every class, on prisoners in the Interrogation Room, and in the Squad Shop. On the detailed Status screen, it comes at the end of the first page. In the Recruiter, you also hear what each colour changes when you choose one.
 - **Places.** Press **V** to hear what the map around you looks like, in the hub, in battle and in the rest areas of the Item World. When you choose a stage at the Dimension Guide, V describes that stage, so you can hear where you are going before you leave. The floors of the Item World are put together at random and have no description.
 - **Skills.** Every special skill has its own little show, and some are very long and very silly. Press **Shift+V** to turn descriptions of skills on. From then on, when anyone uses a special skill in battle, you hear what happens on the screen as the attack plays. The damage is read after it. To cut a description short, press the key that silences your screen reader, usually Control. Shift+V turns descriptions off again. If you have switched attack animations off in the game, there is nothing to see, so there is no description.
 
@@ -366,6 +371,16 @@ The Status screen has everything about a character. Its pages are read as you mo
 
 The Class page lists each class with its mastery rank and how close the character is to the next one. Fighting raises the rank of the character's class. A new rank raises aptitudes and unlocks a stronger version of the class.
 
+## The Item World
+
+Every item has a world inside it. You fight your way through its floors, and the item gets stronger as you go.
+
+- On each new floor you hear its number, where the Skip Gate is, and the item's level with what it gained on this visit. Standing on the Skip Gate takes you to the next floor.
+- When the item levels up in the middle of a floor, you hear its new level.
+- Press **G** in a fight to hear the floor and the item again. The [Geo Panels](#geo-panels-and-marked-tiles) follow after that.
+
+Between some floors you come to a rest area, where you can walk around and talk to people as in the hub. Sometimes you are sent to the Innocent Town instead, which works the same way. F11, F12, G and H work in both, and **F1** repeats where you are, the item and who is there.
+
 ## The Chara World
 
 The Chara World is a board game that trains one character. You stop the slots to get a number of steps, walk that many spaces, and the space you end on does something to you. Reach the goal before you run out of turns. You can't turn straight back, except to undo a step you just took.
@@ -375,7 +390,7 @@ The Chara World is a board game that trains one character. You stop the slots to
 - While you view the map, each tile is read with what the space does, how many steps ahead it is, and who stands on it.
 - **G** tells you all of this at any time, with the nearest space of each kind ahead of you and the others on the board.
 
-The keys named are the ones for the way the camera is turned now. This part is new and hasn't been tried much yet.
+The keys named are the ones for the way the camera is turned now.
 
 ## The Strategy Assembly
 
@@ -387,18 +402,23 @@ Here you propose a bill, such as better goods in the shops or stronger enemies, 
 4. Press **F12** to offer the chosen senator an item. Let go of the movement keys first. Each item in your list tells you how that senator would react. After a gift you hear the senator's new opinion.
 5. Press **I** for the menu with Begin the Vote and Exit the Assembly. After the vote you hear the result, with the votes for and against. Some senators' votes count for more than others.
 
-**Reincarnation** starts a character over at level 1, with bonus points to spend on better stats. It is a series of steps, all of them read: class and rank, name, capability with its Mana cost and bonus points, the stats to put the points in, and depending on the character an element, personality and color. In the class list, left and right change the class, up and down its rank, and F12 gives the full details of the class. At the end you hear a short summary and choose Yes or No.
-
 If the vote fails, you may be able to give up, pay, or persuade the senators by force. That last one is a battle. On the payment screen you hear the amount you are offering, your HL and the chance of approval as you change it.
+
+## Reincarnation
+
+Reincarnation starts a character over at level 1, with bonus points to spend on better stats. You reach it through the [Strategy Assembly](#the-strategy-assembly). It is a series of steps, all of them read: class and rank, name, capability with its Mana cost and bonus points, the stats to put the points in, and depending on the character an element, personality and color.
+
+In the class list, left and right change the class, up and down its rank, and F12 gives the full details of the class.
+
+At the end you hear a short summary and choose Yes or No.
 
 ## What is not covered yet
 
 - Some screens are silent or only partly read, among them the Data Shop's record pages and Nether Research details. Press T there.
 - Placing objects in the Netherworld Editor isn't supported.
 - Objects in the hub that the mod doesn't recognise aren't named.
-- Movies and pictures aren't described.
-
-AccessDood tells you what is on the screen. What you do with that is up to you.
+- Movies and pictures in story scenes aren't described.
+- The Chara World, the Innocent Town and the Innocent Farm have had little testing, so expect some rough edges there.
 
 ## When something goes wrong
 
@@ -426,20 +446,16 @@ Your saves are never touched.
 
 ## Linux and Steam Deck
 
-Linux support is experimental. The mod's files have been tested with Proton's version of Wine and a stand-in for Orca, but not yet with the real game or the real Orca. Please report how it goes.
+Linux support is experimental, and nobody has confirmed yet that it works with the full game. If you try it, please [report how it goes](https://github.com/zersiax/AccessDood/issues).
 
 You need Orca 49 or newer. Install AccessDood with the Linux version of the [Accessibility Mod Manager](https://github.com/RealAmethyst/AccessibilityModManager). It sets up what Steam needs to load the mod. Then start Orca, and start the game from Steam.
 
 The mod's commands need a keyboard. On a Steam Deck, connect one, or assign the keys in Steam Input.
 
-## Building it yourself
-
-You need Rust with the 64-bit Windows MSVC toolchain. `cargo build --release` builds the two mod files, and `cargo test` runs the tests. Some tests read an installed copy of the game. If yours isn't in Steam's usual folder, set `DISGAEA5_DIR` to the game folder.
-
-`scripts/Package-Release.ps1` makes the release downloads. It also needs PowerShell 7, the .NET SDK and the [Prism 1.0.0-rc1](https://github.com/ethindp/prism/releases/tag/v1.0.0-rc1) release for Linux x64, which includes `prism.dll`.
-
 ## Credits and licence
 
 AccessDood is released under the [MIT License](LICENSE). Speech and braille use [Prism](https://github.com/ethindp/prism) by Ethin Probst. See [the third-party notices](THIRD_PARTY_NOTICES.md).
+
+If you want to build the mod yourself, see [DEVELOPING.md](https://github.com/zersiax/AccessDood/blob/main/DEVELOPING.md).
 
 This is an unofficial fan project. It is not affiliated with or endorsed by Nippon Ichi Software or NIS America, and contains no game files.
