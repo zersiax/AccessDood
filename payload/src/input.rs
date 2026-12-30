@@ -68,6 +68,78 @@ pub(crate) fn input_edges_from_async_state(
     )
 }
 
+const FOCUS_CHECK_INTERVAL: Duration = Duration::from_millis(50);
+static FOCUSED: AtomicBool = AtomicBool::new(false);
+/// Set once another window has had the focus, until the player is back.
+static WAS_AWAY: AtomicBool = AtomicBool::new(true);
+/// Keys held since before the player came back, one bit for each key code.
+static HELD_FROM_AWAY: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// Notices another window getting the focus even while the game draws nothing.
+pub(crate) fn start_focus_watch() {
+    let started = std::thread::Builder::new()
+        .name("focus".to_string())
+        .spawn(|| loop {
+            if !unsafe { game_has_focus() } {
+                WAS_AWAY.store(true, Ordering::SeqCst);
+            }
+            std::thread::sleep(FOCUS_CHECK_INTERVAL);
+        });
+    if let Err(error) = started {
+        log_line(&format!("ERROR: focus watch did not start: {error}"));
+    }
+}
+
+/// Call before reading any key for a new picture. Forgets what was pressed in
+/// other windows, which Windows would otherwise report as new.
+pub(crate) fn begin_key_frame() {
+    let focused = unsafe { game_has_focus() };
+    FOCUSED.store(focused, Ordering::SeqCst);
+    if !focused {
+        WAS_AWAY.store(true, Ordering::SeqCst);
+    } else if WAS_AWAY.swap(false, Ordering::SeqCst) {
+        for (word, held) in HELD_FROM_AWAY.iter().enumerate() {
+            let mut bits = 0u64;
+            for bit in 0..64 {
+                let vk = (word * 64 + bit) as i32;
+                if vk != 0 && unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000 != 0 {
+                    bits |= 1 << bit;
+                }
+            }
+            held.store(bits, Ordering::SeqCst);
+        }
+    }
+}
+
+/// What counts of a key's state: nothing while another window has the focus,
+/// nor for a key held since then. Also whether to keep ignoring that key.
+pub(crate) fn key_state_that_counts(
+    focused: bool,
+    held_from_away: bool,
+    state: u16,
+) -> (u16, bool) {
+    if !focused {
+        return (0, held_from_away);
+    }
+    let still_held = held_from_away && state & 0x8000 != 0;
+    (if held_from_away { 0 } else { state }, still_held)
+}
+
+/// A key as Windows reports it, but only if it was meant for the game.
+/// Everything the mod reads from the keyboard goes through here.
+pub(crate) fn key_state(vk: i32) -> u16 {
+    let state = unsafe { GetAsyncKeyState(vk) } as u16;
+    let held = &HELD_FROM_AWAY[(vk as usize & 0xFF) / 64];
+    let bit = 1u64 << (vk & 63);
+    let was_held = held.load(Ordering::SeqCst) & bit != 0;
+    let (counts, still_held) =
+        key_state_that_counts(FOCUSED.load(Ordering::SeqCst), was_held, state);
+    if was_held && !still_held {
+        held.fetch_and(!bit, Ordering::SeqCst);
+    }
+    counts
+}
+
 static FUNCTION_KEYS_DOWN: AtomicU64 = AtomicU64::new(0);
 
 /// Whether a function key was pressed since the previous check. The "pressed
@@ -79,20 +151,20 @@ pub(crate) fn function_key_edge(was_down: bool, state: u16) -> bool {
 
 pub(crate) fn function_key_pressed(vk: i32) -> bool {
     let bit = 1u64 << (vk & 0x3F);
-    let state = unsafe { GetAsyncKeyState(vk) } as u16;
+    let state = key_state(vk);
     let previous = if (state & 0x8000) != 0 {
         FUNCTION_KEYS_DOWN.fetch_or(bit, Ordering::SeqCst)
     } else {
         FUNCTION_KEYS_DOWN.fetch_and(!bit, Ordering::SeqCst)
     };
-    function_key_edge((previous & bit) != 0, state) && unsafe { game_has_focus() }
+    function_key_edge((previous & bit) != 0, state)
 }
 
 pub(crate) fn poll_input_edges(frame: u64, f12_down: bool) {
     let mut new_mask = 0u64;
     let mut pressed_since_last_mask = 0u64;
     for (index, (vk, _name)) in INPUT_WATCH_KEYS.iter().enumerate() {
-        let state = unsafe { GetAsyncKeyState(*vk) } as u16;
+        let state = key_state(*vk);
         if (state & 0x8000) != 0 {
             new_mask |= 1u64 << index;
         }

@@ -1379,10 +1379,9 @@ pub(crate) unsafe fn poll_hub_walk(frame: u64) {
         return;
     };
     let walk = &mut *guard;
-    let focused = game_has_focus();
     let mut pressed = [false; 2];
     for (index, key) in [VK_G, VK_H].into_iter().enumerate() {
-        let down = focused && (GetAsyncKeyState(key) as u16 & 0x8000) != 0;
+        let down = (key_state(key) & 0x8000) != 0;
         pressed[index] = down && !walk.key_down[index];
         walk.key_down[index] = down;
     }
@@ -1444,7 +1443,7 @@ pub(crate) unsafe fn poll_hub_walk(frame: u64) {
         }
     }
 
-    let shift = (GetAsyncKeyState(VK_SHIFT) as u16 & 0x8000) != 0;
+    let shift = (key_state(VK_SHIFT) & 0x8000) != 0;
     if pressed[1] && shift {
         walk.narration_off = !walk.narration_off;
         let message = if walk.narration_off {

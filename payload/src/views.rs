@@ -91,7 +91,7 @@ pub(crate) unsafe fn poll_look_keys(frame: u64) {
     if !function_key_pressed(VK_V) {
         return;
     }
-    if (GetAsyncKeyState(VK_SHIFT) as u16 & 0x8000) != 0 {
+    if (key_state(VK_SHIFT) & 0x8000) != 0 {
         toggle_skill_looks(frame);
         return;
     }

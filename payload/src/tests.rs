@@ -7948,3 +7948,13 @@ fn recruiter_color_and_personality_fields_are_not_mixed_up() {
     assert_eq!(RECRUITER_PERSONALITY_OFFSET, editor + 0x1_EC90);
     assert_eq!(RECRUITER_COLOR_LIST_OFFSET, editor + 0x1_3B98);
 }
+
+#[test]
+fn keys_meant_for_other_windows_do_not_count() {
+    assert_eq!(key_state_that_counts(false, false, 0x8001), (0, false));
+    // Held while coming back: ignored until it is let go.
+    assert_eq!(key_state_that_counts(true, true, 0x8001), (0, true));
+    assert_eq!(key_state_that_counts(true, true, 0), (0, false));
+    assert_eq!(key_state_that_counts(true, false, 0x8001), (0x8001, false));
+    assert_eq!(key_state_that_counts(true, false, 1), (1, false));
+}

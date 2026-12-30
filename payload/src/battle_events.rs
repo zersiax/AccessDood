@@ -596,7 +596,7 @@ pub(crate) unsafe fn poll_battle_result_hotkey(frame: u64) {
     {
         return;
     }
-    let single = (GetAsyncKeyState(VK_SHIFT) as u16 & 0x8000) != 0;
+    let single = (key_state(VK_SHIFT) & 0x8000) != 0;
     let message = {
         let Ok(mut history) = HISTORY.lock() else {
             return;

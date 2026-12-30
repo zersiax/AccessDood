@@ -171,13 +171,13 @@ pub(crate) unsafe fn poll_screen_text(frame: u64) {
         }
     }
 
-    let down = game_has_focus() && (GetAsyncKeyState(VK_T) as u16 & 0x8000) != 0;
+    let down = (key_state(VK_T) & 0x8000) != 0;
     let pressed = down && !state.down;
     state.down = down;
     if !pressed {
         return;
     }
-    if (GetAsyncKeyState(VK_SHIFT) as u16 & 0x8000) != 0 {
+    if (key_state(VK_SHIFT) & 0x8000) != 0 {
         let last = LAST_SPOKEN
             .lock()
             .map(|last| last.clone())

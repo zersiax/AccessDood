@@ -2312,6 +2312,7 @@ unsafe extern "system" fn runtime_thread(_param: *mut c_void) -> Dword {
                     Ok(()) => log_line("Battle result hook installed"),
                     Err(err) => log_line(&format!("Battle result hook install failed: {}", err)),
                 }
+                start_focus_watch();
                 match install_skill_show_hook() {
                     Ok(()) => log_line("Skill description hook installed."),
                     Err(error) => log_line(&format!("Skill description hook failed: {error}")),
@@ -2719,14 +2720,15 @@ unsafe extern "system" fn hooked_present(
 ) -> Hresult {
     let frame = PRESENT_FRAMES.fetch_add(1, Ordering::SeqCst) + 1;
     let work_started = Instant::now();
+    begin_key_frame();
     let f4_pressed = function_key_pressed(VK_F4);
     let f5_pressed = function_key_pressed(VK_F5);
     let subtitle_toggle_message = subtitle_speech_state()
         .lock()
         .ok()
-        .and_then(|mut state| state.poll_toggle(GetAsyncKeyState(VK_F6) as u16));
+        .and_then(|mut state| state.poll_toggle(key_state(VK_F6)));
     let f12_pressed = function_key_pressed(VK_F12);
-    let f12_down = (GetAsyncKeyState(VK_F12) as u16 & 0x8000) != 0;
+    let f12_down = (key_state(VK_F12) & 0x8000) != 0;
     if f5_pressed {
         arm_menu_control_interaction(frame, false);
     }
@@ -2872,7 +2874,7 @@ unsafe extern "system" fn hooked_present(
             frame
         ));
     } else if f11_pressed {
-        let reverse = (GetAsyncKeyState(VK_SHIFT) as u16 & 0x8000) != 0;
+        let reverse = (key_state(VK_SHIFT) & 0x8000) != 0;
         if let Some(snapshot) = battle_snapshot.as_ref() {
             cycle_battle_query_unit(frame, snapshot, if reverse { -1 } else { 1 });
         } else if let Some(owner) = live_hub_query_ui_owner(frame) {
