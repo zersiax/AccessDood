@@ -930,12 +930,6 @@ pub(crate) unsafe fn poll_skill_shop_speech(frame: u64, suppress_speech: bool) {
             &mut message,
             &format_skill_shop_speech(last.as_ref(), &snapshot, false),
         );
-        let new_skill = last
-            .as_ref()
-            .is_none_or(|last| last.catalog_record != snapshot.catalog_record);
-        if new_skill && snapshot.kind == SkillShopListKind::StrengthenSkill {
-            push_skill_look(&mut message, snapshot.catalog_record);
-        }
         *last = Some(snapshot.clone());
         message
     };

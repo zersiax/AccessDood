@@ -4,6 +4,19 @@
 use super::*;
 
 const VK_V: i32 = 0x56;
+const SHOW_START_OFFSET: usize = 0x19_0140;
+const SHOW_START_PROLOGUE: [u8; 15] = [
+    0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x41, 0x54, 0x41, 0x55,
+];
+const FIRST_SKILL_SHOW: i32 = 12_000_000;
+const SKILL_SHOW_COUNT: i32 = 100_000;
+
+type ShowStartFn =
+    unsafe extern "system" fn(usize, i32, usize, usize, usize, i32, usize, *mut usize) -> i32;
+static SHOW_START_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
+/// The skill whose show began since the last picture, or 0.
+static STARTED_SKILL: AtomicI32 = AtomicI32::new(0);
+
 const LOADED_MAPS_PTR_OFFSET: usize = 0xB6_6A18;
 const LOADED_MAP_NUMBER_OFFSET: usize = 0xC;
 const LOADED_MAP_READY_OFFSET: usize = 0x505;
@@ -24,11 +37,6 @@ pub(crate) fn place_look(map: u16) -> Option<&'static str> {
 
 pub(crate) fn skill_look(skill: i32) -> Option<&'static str> {
     find(SKILL_LOOKS, skill)
-}
-
-/// The looks of a skill as a sentence to put after its explanation.
-pub(crate) unsafe fn skill_record_look(record: usize) -> Option<String> {
-    skill_look(read_i32(record)?).map(|look| format!("What you see: {look}"))
 }
 
 unsafe fn current_map(base: usize) -> Option<u16> {
@@ -84,60 +92,108 @@ fn skill_looks_on() -> &'static AtomicBool {
     ON.get_or_init(|| AtomicBool::new(settings::load_skill_descriptions(&module_dir())))
 }
 
-/// Adds the looks of a skill to its announcement, if the player wants them.
-pub(crate) unsafe fn push_skill_look(message: &mut String, record: usize) {
-    if skill_looks_on().load(Ordering::SeqCst) {
-        if let Some(look) = skill_record_look(record) {
-            push_sentence(message, &look);
-        }
-    }
-}
-
-/// The skill the player is on, in any list of skills.
-unsafe fn focused_skill(base: usize, frame: u64) -> Option<usize> {
-    let in_battle = BATTLE_SKILL_SPEECH_LAST
-        .get()
-        .and_then(|last| last.lock().ok())
-        .and_then(|last| last.as_ref().map(|skill| skill.skill_record));
-    if in_battle.is_some() {
-        return in_battle;
-    }
-    if let Some(root) = active_status_page_root(frame) {
-        if read_i32(root.checked_add(STATUS_PAGE_TAB_OFFSET)?)? != STATUS_PAGE_SPECIALS_TAB {
-            return None;
-        }
-        return status_page_selected_special(base, root).map(|(_, _, record)| record);
-    }
-    skill_shop_speech_last()
-        .lock()
-        .ok()?
-        .as_ref()
-        .filter(|shop| shop.kind == SkillShopListKind::StrengthenSkill)
-        .map(|shop| shop.catalog_record)
-}
-
 /// Shift+V: turns the descriptions of skills on or off.
 unsafe fn toggle_skill_looks(frame: u64) {
     let on = !skill_looks_on().fetch_xor(true, Ordering::SeqCst);
-    let mut message = if on {
+    let message = if on {
         "Skill descriptions on."
     } else {
         "Skill descriptions off."
-    }
-    .to_string();
-    if let Some(record) = module_base()
-        .ok()
-        .and_then(|base| focused_skill(base, frame))
-    {
-        push_skill_look(&mut message, record);
-    }
-    let spoken = speak(&message, true);
+    };
+    let spoken = speak(message, true);
     log_line(&format!(
-        "skill_looks_toggle frame={frame} on={on} speech={spoken} message={message:?}"
+        "skill_looks_toggle frame={frame} on={on} speech={spoken}"
     ));
     if let Err(error) = settings::save_skill_descriptions(&module_dir(), on) {
         log_line(&format!("ERROR: settings were not saved: {error}"));
     }
+}
+
+/// The skill a show belongs to. Shows cut short because animations are
+/// switched off have numbers of their own and are left out.
+pub(crate) fn shown_skill(show: i32) -> Option<i32> {
+    let skill = show.checked_sub(FIRST_SKILL_SHOW)?;
+    (1..SKILL_SHOW_COUNT).contains(&skill).then_some(skill)
+}
+
+unsafe extern "system" fn hooked_show_start(
+    manager: usize,
+    show: i32,
+    action: usize,
+    a: usize,
+    b: usize,
+    c: i32,
+    d: usize,
+    out: *mut usize,
+) -> i32 {
+    let original = SHOW_START_TRAMPOLINE.load(Ordering::SeqCst);
+    if original == 0 {
+        if !out.is_null() {
+            *out = 0;
+        }
+        return -1;
+    }
+    if let Some(skill) = shown_skill(show) {
+        STARTED_SKILL.store(skill, Ordering::SeqCst);
+    }
+    let original: ShowStartFn = std::mem::transmute(original);
+    original(manager, show, action, a, b, c, d, out)
+}
+
+pub(crate) fn install_skill_show_hook() -> Result<(), String> {
+    if SHOW_START_TRAMPOLINE.load(Ordering::SeqCst) != 0 {
+        return Ok(());
+    }
+    unsafe {
+        let target = (module_base()? + SHOW_START_OFFSET) as *mut u8;
+        verify_inline_hook_prefix("skill show", target, &SHOW_START_PROLOGUE)?;
+        let trampoline = install_inline_abs_jmp_hook(
+            target,
+            hooked_show_start as *mut c_void,
+            SHOW_START_PROLOGUE.len(),
+        )?;
+        SHOW_START_TRAMPOLINE.store(trampoline as usize, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+/// About how long a screen reader needs for a text.
+fn reading_time(text: &str) -> Duration {
+    Duration::from_millis(text.len() as u64 * 50)
+}
+
+/// Whether a skill is still being described from its last use, as when several
+/// enemies use the same one in a row.
+fn still_described(last: Option<(i32, Instant, Duration)>, skill: i32, now: Instant) -> bool {
+    last.is_some_and(|(id, start, length)| {
+        id == skill && now.saturating_duration_since(start) < length
+    })
+}
+
+/// Describes a skill as its show begins.
+pub(crate) unsafe fn poll_skill_show(frame: u64) {
+    static LAST: Mutex<Option<(i32, Instant, Duration)>> = Mutex::new(None);
+    let skill = STARTED_SKILL.swap(0, Ordering::SeqCst);
+    if skill == 0 || !skill_looks_on().load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(look) = skill_look(skill) else {
+        log_line(&format!("skill_show frame={frame} skill={skill} unknown"));
+        return;
+    };
+    let now = Instant::now();
+    let Ok(mut last) = LAST.lock() else {
+        return;
+    };
+    if still_described(*last, skill, now) {
+        return;
+    }
+    *last = Some((skill, now, reading_time(look)));
+    // Never cut off an earlier result; the results of this skill follow it.
+    let spoken = speak(look, false);
+    log_line(&format!(
+        "skill_show frame={frame} skill={skill} speech={spoken} message={look:?}"
+    ));
 }
 
 #[cfg(test)]
@@ -170,5 +226,26 @@ mod views_tests {
         assert_eq!(place_look(207), place_look(205));
         assert!(place_look(205).is_some());
         assert_eq!(place_look(9), None);
+    }
+
+    #[test]
+    fn only_full_shows_of_skills_are_described() {
+        assert_eq!(shown_skill(12_000_201), Some(201));
+        assert_eq!(shown_skill(12_030_011), Some(30_011));
+        assert_eq!(shown_skill(12_100_201), None);
+        assert_eq!(shown_skill(12_000_000), None);
+        assert_eq!(shown_skill(13_050_001), None);
+        assert_eq!(shown_skill(i32::MIN), None);
+        assert!(skill_look(201).is_some());
+    }
+
+    #[test]
+    fn a_skill_used_again_at_once_is_described_once() {
+        let start = Instant::now();
+        let last = Some((201, start, Duration::from_secs(10)));
+        assert!(!still_described(None, 201, start));
+        assert!(still_described(last, 201, start + Duration::from_secs(9)));
+        assert!(!still_described(last, 202, start + Duration::from_secs(9)));
+        assert!(!still_described(last, 201, start + Duration::from_secs(11)));
     }
 }

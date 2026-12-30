@@ -381,7 +381,6 @@ const SETTINGS_UPDATE_PATCH_LEN: usize = 17;
 const MAIN_MENU_STATE_DISPATCH_PATCH_LEN: usize = 14;
 const STATUS_PAGE_CHARACTER_POINTER_OFFSET: usize = 0x90;
 const STATUS_PAGE_TAB_OFFSET: usize = 0x1A0A8;
-const STATUS_PAGE_SPECIALS_TAB: i32 = 2;
 const STATUS_PAGE_SPECIAL_TABLE_PTR_OFFSET: usize = 0xA0_3868;
 const STATUS_PAGE_SPECIAL_TABLE_COUNT_OFFSET: usize = 0xA0_3870;
 const STATUS_PAGE_SPECIAL_RECORD_STRIDE: usize = 0x474;
@@ -2313,6 +2312,10 @@ unsafe extern "system" fn runtime_thread(_param: *mut c_void) -> Dword {
                     Ok(()) => log_line("Battle result hook installed"),
                     Err(err) => log_line(&format!("Battle result hook install failed: {}", err)),
                 }
+                match install_skill_show_hook() {
+                    Ok(()) => log_line("Skill description hook installed."),
+                    Err(error) => log_line(&format!("Skill description hook failed: {error}")),
+                }
                 log_line("Title build hook disabled; previous diagnostic run crashed before title menu construction");
                 return 0;
             }
@@ -2770,6 +2773,8 @@ unsafe extern "system" fn hooked_present(
     poll_battle_cursor_speech(frame);
     poll_battle_facing_speech(frame);
     poll_battle_deploy_speech(frame);
+    // What an attack looks like comes before what it does.
+    poll_skill_show(frame);
     // Queue settled combat results after navigation speech. The
     // interrupt=false path preserves their order without cutting off either
     // the cursor announcement or an earlier hit.
