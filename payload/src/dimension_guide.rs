@@ -342,6 +342,14 @@ pub(crate) unsafe extern "system" fn hooked_dimension_guide_stage_update(control
     capture_dimension_guide_controller_selection(controller, true);
 }
 
+/// Whether the guide shows its first list, before any stage can be chosen.
+pub(crate) fn dimension_guide_lists_netherworlds(frame: u64) -> bool {
+    let last = DIMENSION_GUIDE_LAST_OBSERVED_FRAME.load(Ordering::SeqCst);
+    last != 0
+        && !dimension_guide_session_is_new(frame, last)
+        && !DIMENSION_GUIDE_LAST_INNER.load(Ordering::SeqCst)
+}
+
 /// The map number and name of the highlighted stage while the list is open.
 pub(crate) unsafe fn selected_dimension_guide_stage(
     base: usize,

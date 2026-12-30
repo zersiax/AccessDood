@@ -8,18 +8,23 @@ const SHOW_START_OFFSET: usize = 0x19_0140;
 const SHOW_START_PROLOGUE: [u8; 15] = [
     0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x41, 0x54, 0x41, 0x55,
 ];
+const ACTION_SKILL_ID_OFFSET: usize = 0x2_7670;
 const FIRST_SKILL_SHOW: i32 = 12_000_000;
 const SKILL_SHOW_COUNT: i32 = 100_000;
 
 type ShowStartFn =
     unsafe extern "system" fn(usize, i32, usize, usize, usize, i32, usize, *mut usize) -> i32;
 static SHOW_START_TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
-/// The skill whose show began since the last picture, or 0.
+/// The first described skill whose show began since the last picture, or 0.
 static STARTED_SKILL: AtomicI32 = AtomicI32::new(0);
 
 const LOADED_MAPS_PTR_OFFSET: usize = 0xB6_6A18;
 const LOADED_MAP_NUMBER_OFFSET: usize = 0xC;
-const LOADED_MAP_READY_OFFSET: usize = 0x505;
+const LOADED_MAP_USED_OFFSET: usize = 0x504;
+const LOADED_MAP_STRIDE: usize = 0x1_4E50;
+const LOADED_MAP_SLOTS: usize = 64;
+/// The hub grows during the story, but keeps its looks.
+const HUB_MAPS: std::ops::RangeInclusive<u16> = 30_001..=30_009;
 
 fn find<K: Ord + Copy>(texts: &[(K, &'static str)], key: K) -> Option<&'static str> {
     texts
@@ -39,15 +44,46 @@ pub(crate) fn skill_look(skill: i32) -> Option<&'static str> {
     find(SKILL_LOOKS, skill)
 }
 
-unsafe fn current_map(base: usize) -> Option<u16> {
-    let map =
-        read_usize(base.checked_add(LOADED_MAPS_PTR_OFFSET)?).filter(|map| *map >= 0x10000)?;
-    if read_u8(map.checked_add(LOADED_MAP_READY_OFFSET)?)? != 1 {
-        return None;
+/// Picks the map to describe. Several can be loaded at once, and not always the
+/// one the player is in comes first.
+fn map_to_describe(loaded: &[u16], stage: Option<i32>, in_hub: bool) -> Option<u16> {
+    let known = |map: &u16| place_look(*map).is_some();
+    let stage = stage.map(|stage| stage as u16).filter(known);
+    if in_hub {
+        return loaded
+            .iter()
+            .copied()
+            .chain(stage)
+            .find(|map| HUB_MAPS.contains(map))
+            .or(Some(*HUB_MAPS.start()));
     }
-    read_i16(map.checked_add(LOADED_MAP_NUMBER_OFFSET)?)
+    loaded.iter().copied().find(known).or(stage)
+}
+
+unsafe fn loaded_maps(base: usize) -> Vec<u16> {
+    let Some(first) = read_usize(base + LOADED_MAPS_PTR_OFFSET).filter(|map| *map >= 0x10000)
+    else {
+        return Vec::new();
+    };
+    (0..LOADED_MAP_SLOTS)
+        .map(|slot| first + slot * LOADED_MAP_STRIDE)
+        .filter(|map| read_u8(map + LOADED_MAP_USED_OFFSET) == Some(1))
+        .filter_map(|map| read_i16(map + LOADED_MAP_NUMBER_OFFSET))
         .map(|number| number as u16)
         .filter(|number| *number != 0)
+        .collect()
+}
+
+unsafe fn current_map(base: usize, frame: u64) -> Option<u16> {
+    let loaded = loaded_maps(base);
+    let stage = current_stage(base);
+    let scene = read_u8(base + GAME_SCENE_KIND_GLOBAL_OFFSET);
+    let in_hub = scene == Some(0) && free_walk_is_current(frame);
+    let map = map_to_describe(&loaded, stage, in_hub);
+    log_line(&format!(
+        "current_map frame={frame} scene={scene:?} in_hub={in_hub} stage={stage:?} loaded={loaded:?} map={map:?}"
+    ));
+    map
 }
 
 /// V describes the place, Shift+V switches the descriptions of skills.
@@ -71,8 +107,12 @@ pub(crate) unsafe fn poll_look_keys(frame: u64) {
                 None => format!("There is no description of {name}."),
             },
         ),
+        None if dimension_guide_lists_netherworlds(frame) => (
+            None,
+            "Choose a Netherworld first. V then describes each of its stages.".to_string(),
+        ),
         None => {
-            let map = current_map(base);
+            let map = current_map(base, frame);
             let look = map.and_then(place_look);
             (
                 map,
@@ -133,8 +173,12 @@ unsafe extern "system" fn hooked_show_start(
         }
         return -1;
     }
+    // A show starts smaller ones of its own, which carry the skill's action too.
     if let Some(skill) = shown_skill(show) {
-        STARTED_SKILL.store(skill, Ordering::SeqCst);
+        if action >= 0x10000 && read_i32(action.wrapping_add(ACTION_SKILL_ID_OFFSET)) == Some(skill)
+        {
+            let _ = STARTED_SKILL.compare_exchange(0, skill, Ordering::SeqCst, Ordering::SeqCst);
+        }
     }
     let original: ShowStartFn = std::mem::transmute(original);
     original(manager, show, action, a, b, c, d, out)
@@ -226,6 +270,18 @@ mod views_tests {
         assert_eq!(place_look(207), place_look(205));
         assert!(place_look(205).is_some());
         assert_eq!(place_look(9), None);
+    }
+
+    #[test]
+    fn the_map_the_player_is_in_is_described() {
+        assert_eq!(map_to_describe(&[205], Some(205), false), Some(205));
+        assert_eq!(map_to_describe(&[99, 7, 205], None, false), Some(205));
+        assert_eq!(map_to_describe(&[], Some(41_000), false), None);
+        assert_eq!(map_to_describe(&[], None, true), Some(30_001));
+        // What is left of the last battle doesn't count in the hub.
+        assert_eq!(map_to_describe(&[205], Some(205), true), Some(30_001));
+        assert_eq!(map_to_describe(&[205, 30_008], None, true), Some(30_008));
+        assert!(HUB_MAPS.clone().all(|map| place_look(map).is_some()));
     }
 
     #[test]

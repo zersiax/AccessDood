@@ -280,7 +280,7 @@ pub(crate) fn is_rest_scene(scene: u8, visiting_item: bool, stage: Option<i32>) 
         && (visiting_item || stage.is_some_and(|stage| REST_STAGES.contains(&stage)))
 }
 
-unsafe fn current_stage(base: usize) -> Option<i32> {
+pub(crate) unsafe fn current_stage(base: usize) -> Option<i32> {
     let holder = read_usize(base + CURRENT_STAGE_PTR_OFFSET).filter(|at| *at >= 0x10000)?;
     let record = read_usize(holder).filter(|at| *at >= 0x10000)?;
     read_i32(record)
